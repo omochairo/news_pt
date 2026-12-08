@@ -153,6 +153,30 @@ describe('MoveAlertsWatcher', () => {
         delete (navigator as { serviceWorker?: unknown }).serviceWorker;
     });
 
+    it('1 銘柄の通知に失敗しても残りは鳴らし、失敗した銘柄だけ次の回に出し直す', async () => {
+        installNotification('granted');
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        localStorage.setItem(ALERTS_ENABLED_KEY, 'on');
+        localStorage.setItem(ALERTS_STATE_KEY, JSON.stringify({ 'JPY=X': 2 }));
+        const [quote] = move24h(3.1).quotes;
+        respond = () => json({ ...move24h(3.1), quotes: [quote, { ...quote, symbol: 'BTC-JPY' }] });
+        const showNotification = vi.fn(async (title: string) => { void title; });
+        showNotification.mockRejectedValueOnce(new Error('denied'));
+        Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistration: async () => ({ showNotification }) } });
+        render(<MoveAlertsWatcher />);
+        await settle();
+        expect(showNotification).toHaveBeenCalledTimes(2);
+        // 失敗したドル円は、前に通知した段階に戻る
+        expect(JSON.parse(localStorage.getItem(ALERTS_STATE_KEY)!)).toEqual({ 'JPY=X': 2, 'BTC-JPY': 3 });
+
+        await act(async () => { vi.advanceTimersByTime(60_000); });
+        await settle();
+        expect(showNotification).toHaveBeenCalledTimes(3);
+        expect(showNotification.mock.calls[2][0]).toContain('ドル円');
+        expect(JSON.parse(localStorage.getItem(ALERTS_STATE_KEY)!)).toEqual({ 'JPY=X': 3, 'BTC-JPY': 3 });
+        delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    });
+
     it('取得に失敗しても落ちず、次の回に任せる', async () => {
         const { shown } = installNotification('granted');
         localStorage.setItem(ALERTS_ENABLED_KEY, 'on');

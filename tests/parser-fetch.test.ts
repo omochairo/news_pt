@@ -12,6 +12,7 @@ import {
     fetchTradersWebNews,
     fetchZaiFXNews,
     getDeadFeeds,
+    getFeedNewest,
     inspectDiamondPage,
     isNotFreeByJsonLd,
     fetchCryptoNews,
@@ -90,6 +91,49 @@ describe('Google News 経由の媒体', () => {
         expect(get).toHaveBeenCalledTimes(2);
     });
 
+    it('1 媒体にかける時間は、予備の取得を含めて 10 秒まで', async () => {
+        vi.useFakeTimers({ now: 0, toFake: ['Date'] });
+        const timeouts: number[] = [];
+        // どの取得も、指定された時間いっぱい待って失敗する（並列の分は 1 回と数える）
+        const spend = (steps: number[]) => get.mockImplementation(async (_url: string, config?: { timeout?: number }) => {
+            const step = steps[Math.min(timeouts.length, steps.length - 1)];
+            timeouts.push(config!.timeout!);
+            vi.setSystemTime(Math.max(Date.now(), step));
+            throw new Error('timeout');
+        });
+        try {
+            spend([10000]);
+            await fetchReutersNews();
+            expect(timeouts).toEqual([10000]); // 使い切ったら予備は試さない
+
+            timeouts.length = 0;
+            vi.setSystemTime(0);
+            spend([2000]);
+            await fetchReutersNews();
+            expect(timeouts).toEqual([10000, 8000]);
+
+            timeouts.length = 0;
+            vi.setSystemTime(0);
+            spend([6000]);
+            await fetchCryptoNews();
+            expect(timeouts).toEqual([6000, 6000, 4000]);
+
+            // 一覧に 5 秒かかったら、記事ページは残りの 5 秒まで
+            timeouts.length = 0;
+            vi.setSystemTime(0);
+            get.mockImplementation(async (url: string, config?: { timeout?: number }) => {
+                timeouts.push(config!.timeout!);
+                if (!url.includes('/list/theme/')) throw new Error('timeout');
+                vi.setSystemTime(5000);
+                return { data: '<a class="u-text-link" href="/articles/-/999001">持ち時間を確かめるための記事</a>' };
+            });
+            expect(await fetchDiamondNews()).toHaveLength(1);
+            expect(timeouts).toEqual([6000, 6000, 6000, 5000]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('取得に失敗したら空（例外を外へ投げない）', async () => {
         respond(() => null);
         await expect(fetchCNNNews()).resolves.toEqual([]);
@@ -165,6 +209,17 @@ describe('RSS を直接取る媒体', () => {
         respond(() => rss(many('crypto', 3)));
         await fetchCryptoNews();
         expect(dead()).toEqual([]);
+    });
+
+    it('RSS ごとに、最も新しい記事の配信日時を記録する', async () => {
+        respond(url => rss([
+            { title: '古い方の記事です', link: `${url}/1`, date: 'Thu, 01 Oct 2026 01:00:00 GMT' },
+            { title: '新しい方の記事です', link: `${url}/2`, date: url.includes('nadanews') ? 'Fri, 02 Oct 2026 01:00:00 GMT' : 'Thu, 01 Oct 2026 02:00:00 GMT' },
+        ]));
+        await fetchCryptoNews();
+        const newest = Object.fromEntries(getFeedNewest().map(f => [f.url, f.newest]));
+        expect(newest['https://www.nadanews.com/feed/']).toBe('2026-10-02T01:00:00.000Z');
+        expect(newest['https://coinpost.jp/?feed=rss2']).toBe('2026-10-01T02:00:00.000Z');
     });
 
     it('みんかぶ 30 件・暗号資産 30 件で打ち切る', async () => {

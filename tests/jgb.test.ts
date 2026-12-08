@@ -93,6 +93,7 @@ describe('jgb-cache', () => {
     });
 
     beforeEach(() => {
+        vi.useFakeTimers({ now: new Date('2026-10-02T12:00:00Z'), toFake: ['Date'] });
         get.mockReset();
         vi.spyOn(console, 'error').mockImplementation(() => {});
     });
@@ -124,7 +125,7 @@ describe('jgb-cache', () => {
         serve(current, null);
         expect((await (await load()).getJgbQuote())!.history).toEqual([3.092, 3.104]);
 
-        vi.useFakeTimers();
+        vi.useFakeTimers({ now: new Date('2026-10-02T12:00:00Z') });
         get.mockImplementation((url: string) => (url === MOF_CURRENT_CSV ? Promise.resolve({ data: current }) : new Promise(() => {})));
         const { getJgbQuote } = await load();
         const pending = getJgbQuote();
@@ -138,25 +139,89 @@ describe('jgb-cache', () => {
         expect(await getJgbQuote()).toMatchObject({ price: 3.092, previousClose: 3.057 });
     });
 
-    it('当月分が取れなくても全期間の CSV で出す。どちらも取れなければ null', async () => {
+    it('月が替わって当月分が見出しだけになっても、全期間の CSV で前月末の値を出し続ける', async () => {
+        vi.setSystemTime(new Date('2026-09-30T12:00:00Z'));
+        const september: [string, string][] = [['R8.9.29', '3.082'], ['R8.9.30', '3.057']];
+        serve(mofCsv(september), null);
+        const { getJgbQuote } = await load();
+        expect((await getJgbQuote())!.price).toBe(3.057);
+        vi.setSystemTime(new Date('2026-10-01T03:00:00Z'));
+        serve(mofCsv([]), mofCsv(september));
+        expect((await getJgbQuote())!.price).toBe(3.057);
+    });
+
+    it('当月分が取れなければ null（前月末の値を現在値として出さない）。全期間の CSV も待たない', async () => {
         serve(null, mofCsv([['R8.9.29', '3.082'], ['R8.9.30', '3.057']]));
-        expect(await (await load()).getJgbQuote()).toMatchObject({ price: 3.057 });
-        serve(null, null);
+        expect(await (await load()).getJgbQuote()).toBeNull();
+        expect(get).toHaveBeenCalledTimes(1);
+    });
+
+    it('最新の行が 10 日より古ければ、現在値として出さない', async () => {
+        serve(mofCsv([['R8.9.18', '3.082'], ['R8.9.22', '3.057']]), null);
         expect(await (await load()).getJgbQuote()).toBeNull();
     });
 
-    it('1 時間はキャッシュし、切れたあと取れなければ古い値を使う', async () => {
-        vi.useFakeTimers({ now: new Date('2026-10-02T00:00:00Z'), toFake: ['Date'] });
-        serve(mofCsv([['R8.10.1', '3.092'], ['R8.10.2', '3.104']]), null);
+    it('月初で当月分が足りず、全期間の CSV も遅いときは 5 秒で諦める', async () => {
+        vi.useFakeTimers({ now: new Date('2026-10-02T12:00:00Z') });
+        get.mockImplementation((url: string) => (url === MOF_CURRENT_CSV ? Promise.resolve({ data: mofCsv([['R8.10.1', '3.092']]) }) : new Promise(() => {})));
+        const pending = (await load()).getJgbQuote();
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(await pending).toBeNull();
+    });
+
+    it('全期間の CSV が期限切れの後に遅くなっても、前に取れた行で 20 営業日のチャートを保つ', async () => {
+        vi.useFakeTimers({ now: new Date('2026-10-02T12:00:00Z') });
+        const current = mofCsv([['R8.10.1', '3.092'], ['R8.10.2', '3.104']]);
+        serve(current, mofCsv(days('9', 30)));
         const { getJgbQuote } = await load();
+        expect((await getJgbQuote())!.history).toHaveLength(20);
+        vi.setSystemTime(new Date('2026-10-02T19:00:00Z'));
+        get.mockImplementation((url: string) => (url === MOF_CURRENT_CSV ? Promise.resolve({ data: current }) : new Promise(() => {})));
+        const pending = getJgbQuote();
+        await vi.advanceTimersByTimeAsync(3000);
+        expect((await pending)!.history).toHaveLength(20);
+    });
+
+    it('財務省が止まったら、相場の一覧では前回の値を 24 時間で消し、取れた件数にも数えない', async () => {
+        const current = mofCsv([['R8.10.1', '3.092'], ['R8.10.2', '3.104']]);
+        const timestamp = Array.from({ length: 100 }, (_, i) => 1790000000 + i * 300);
+        const yahoo = { '^N225': { timestamp, close: timestamp.map((_, i) => 100 + i), previousClose: 100, start: timestamp[0], end: timestamp[99] } };
+        let down = false;
+        get.mockImplementation(async (url: string) => {
+            if (!url.includes('mof.go.jp')) return { data: yahoo };
+            if (down) throw new Error('blocked');
+            return { data: current };
+        });
+        vi.resetModules();
+        const { getWorldQuotes, getWorldLastFetch } = await import('../lib/world-markets-cache');
+        const start = Date.now();
+        expect((await getWorldQuotes())!.quotes[JGB10Y_SYMBOL]?.price).toBe(3.104);
+        const count = getWorldLastFetch()!.count;
+
+        down = true;
+        vi.setSystemTime(start + 23 * 3_600_000);
+        expect((await getWorldQuotes())!.quotes[JGB10Y_SYMBOL]?.price).toBe(3.104);
+        expect(getWorldLastFetch()!.count).toBe(count - 1);
+        vi.setSystemTime(start + 25 * 3_600_000);
+        expect((await getWorldQuotes())!.quotes[JGB10Y_SYMBOL]).toBeUndefined();
+    });
+
+    it('1 時間はキャッシュし、切れたあと取れなければ、詳細チャートだけ 24 時間まで古い行を使う', async () => {
+        vi.setSystemTime(new Date('2026-10-02T00:00:00Z'));
+        serve(mofCsv([['R8.10.1', '3.092'], ['R8.10.2', '3.104']]), null);
+        const { getJgbQuote, getJgbHistory } = await load();
         await getJgbQuote();
         await getJgbQuote();
         // 当月分と、補完用の全期間（失敗）が 1 回ずつ。失敗した方も 1 分は取りに行かない
         expect(get).toHaveBeenCalledTimes(2);
         vi.setSystemTime(new Date('2026-10-02T01:00:01Z'));
-        serve(null, null);
-        expect(await getJgbQuote()).toMatchObject({ price: 3.104 });
+        serve(null, mofCsv([['R8.9.30', '3.057']]));
+        expect(await getJgbQuote()).toBeNull();
+        expect((await getJgbHistory('5d'))!.last).toBe(3.104);
         expect(console.error).toHaveBeenCalled();
+        vi.setSystemTime(new Date('2026-10-03T01:00:01Z'));
+        serve(null, null);
+        await expect(getJgbHistory('5d')).rejects.toThrow();
     });
 
     it('詳細チャートは全期間に当月分を重ねて作る', async () => {

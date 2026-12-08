@@ -64,26 +64,55 @@ describe('bookmarks', () => {
 });
 
 describe('history', () => {
-    it('当日（JST）の履歴に新しい順で重複なしに追記する', () => {
+    it('配信日（JST）ごとに新しい順で重複なしに入れる。日時の無い記事は最初に取得した日に置く', () => {
         vi.useFakeTimers({ now: new Date('2026-10-01T15:30:00Z'), toFake: ['Date'] }); // JST 10/2 00:30
-        saveToDailyHistory([item('a', '2026-10-01T14:00:00Z'), item('b', '2026-10-01T15:00:00Z')]);
-        saveToDailyHistory([item('a', '2026-10-01T14:00:00Z'), item('c')]);
-        const [day] = getDailyHistory();
-        expect(day.date).toBe('2026-10-02');
-        // 日付の無い記事は最後
-        expect(day.items.map(i => i.url)).toEqual(['b', 'a', 'c']);
+        saveToDailyHistory([item('a', '2026-10-01T14:00:00Z'), item('b', '2026-10-01T15:00:00Z'), item('old', '2026-09-20T00:00:00Z')]);
+        saveToDailyHistory([item('a', '2026-10-01T14:00:00Z'), item('c'), item('future', '2026-10-05T00:00:00Z')]);
+        const days = () => getDailyHistory().map(d => [d.date, d.items.map(i => i.url)]);
+        const before = [['2026-09-20', ['old']], ['2026-10-01', ['a']]];
+        // 先の日付の記事は、その日が来るまで取得した日に置く
+        expect(days()).toEqual([...before, ['2026-10-02', ['future', 'b', 'c']]]);
+
+        vi.setSystemTime(new Date('2026-10-02T15:30:00Z')); // 翌日も一覧に残っている
+        saveToDailyHistory([item('c'), item('d')]);
+        expect(days()).toEqual([...before, ['2026-10-02', ['future', 'b', 'c']], ['2026-10-03', ['d']]]);
     });
 
-    it('1 日 300 件・30 日分までに抑える', () => {
-        const old = Array.from({ length: 30 }, (_, i) => ({ date: `2026-08-${String(i + 1).padStart(2, '0')}`, items: [] }));
-        localStorage.setItem('vantage-point-history', JSON.stringify(old));
+    it('取得日で分けていた頃の保存値を配信日に移し、日をまたいだ重複を除く', () => {
+        const a = item('a', '2026-09-30T01:00:00Z');
+        localStorage.setItem('vantage-point-history', JSON.stringify([{ date: '2026-09-30', items: [a] }, { date: '2026-10-01', items: [a, item('b', '2026-09-30T02:00:00Z')] }]));
         vi.useFakeTimers({ now: new Date('2026-10-01T03:00:00Z'), toFake: ['Date'] });
-        saveToDailyHistory(Array.from({ length: 310 }, (_, i) => item(`u${i}`, new Date(Date.UTC(2026, 9, 1, 0, i)).toISOString())));
+        saveToDailyHistory([item('c', '2026-10-01T02:00:00Z')]);
+        expect(getDailyHistory().map(d => [d.date, d.items.map(i => i.url)])).toEqual([['2026-09-30', ['b', 'a']], ['2026-10-01', ['c']]]);
+    });
+
+    it('端末の時計が戻っていても、保存済みの日を 1 日にまとめない', () => {
+        const days = ['2026-09-29', '2026-09-30'].map(date => ({ date, items: [item(date, `${date}T01:00:00Z`)] }));
+        localStorage.setItem('vantage-point-history', JSON.stringify(days));
+        vi.useFakeTimers({ now: new Date('2026-09-01T03:00:00Z'), toFake: ['Date'] });
+        saveToDailyHistory([item('a')]);
+        expect(getDailyHistory().map(d => d.date)).toEqual(['2026-09-01', '2026-09-29', '2026-09-30']);
+    });
+
+    it('1 日 1000 件・30 日分までに抑える', () => {
+        const old = Array.from({ length: 30 }, (_, i) => ({ date: `2026-08-${String(i + 1).padStart(2, '0')}`, items: [item(`old${i}`)] }));
+        localStorage.setItem('vantage-point-history', JSON.stringify(old));
+        vi.useFakeTimers({ now: new Date('2026-10-01T14:00:00Z'), toFake: ['Date'] });
+        saveToDailyHistory(Array.from({ length: 1010 }, (_, i) => item(`u${i}`, new Date(Date.UTC(2026, 9, 1, 0, 0, i)).toISOString())));
         const history = getDailyHistory();
         expect(history).toHaveLength(30);
+        expect(history[0].date).toBe('2026-08-02');
         expect(history.at(-1)!.date).toBe('2026-10-01');
-        expect(history.at(-1)!.items).toHaveLength(300);
-        expect(history.at(-1)!.items[0].url).toBe('u309');
+        expect(history.at(-1)!.items).toHaveLength(1000);
+        expect(history.at(-1)!.items[0].url).toBe('u1009');
+    });
+
+    it('全体が 200 万文字を超えたら古い日から削る（ブックマークや既読の保存に容量を残す）', () => {
+        const days = ['2026-09-28', '2026-09-29', '2026-09-30'].map(date => ({ date, items: [{ ...item(date), title: 'x'.repeat(800_000) }] }));
+        localStorage.setItem('vantage-point-history', JSON.stringify(days));
+        vi.useFakeTimers({ now: new Date('2026-10-01T03:00:00Z'), toFake: ['Date'] });
+        saveToDailyHistory([item('a')]);
+        expect(getDailyHistory().map(d => d.date)).toEqual(['2026-09-29', '2026-09-30', '2026-10-01']);
     });
 
     it('表示に使う項目だけを残し、壊れた日・記事は捨てる', () => {

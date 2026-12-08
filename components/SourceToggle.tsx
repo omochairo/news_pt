@@ -25,6 +25,7 @@ export default function SourceToggle({ activeSources, onToggle }: SourceTogglePr
                         <button
                             key={source}
                             onClick={() => onToggle(source)}
+                            aria-pressed={isActive}
                             className={`source-toggle-btn ${isActive ? 'source-toggle-active' : ''}`}
                             style={isActive ? {
                                 borderColor: config.color,

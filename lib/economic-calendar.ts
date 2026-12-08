@@ -25,7 +25,8 @@ export interface EconomicEvent {
  *  - 米雇用統計 / CPI: https://www.bls.gov/schedule/news_release/
  * 欧州は 10/25、米国は 11/1 に夏時間が終わるので、それ以降は JST で1時間遅くなる（米国は 2027/3/14 から再び夏時間）。
  * 米雇用統計・CPI は BLS の公式日程（empsit.htm / cpi.htm）で 2027/6 分まで確認済み（2026/11/3）。
- * 日銀・ECB の 2027/6 分までは、公式ページを取得して得た日程（同日）。FOMC の 2027 年は FRB が未公表。
+ * 日銀・ECB の 2027/6 分までは、公式ページを取得して得た日程（同日）。FOMC の 2027/6 分までは
+ * FRB の会合日程のページで確認（2026/12/9。公開カレンダーの JSON には、この時点で 2027 年の分が載っていない）。
  * 前回値・予想値は未入力（'—'）。
  */
 export const ECONOMIC_EVENTS: EconomicEvent[] = [
@@ -61,6 +62,10 @@ export const ECONOMIC_EVENTS: EconomicEvent[] = [
     { id: 'static-30', source: 'ecb', date: '2027-04-29', time: '21:15', country: 'EU', countryName: 'ユーロ圏', flag: '🇪🇺', event: 'ECB 政策金利発表 & 総裁会見', importance: 'high', previous: '—', forecast: '—' },
     { id: 'static-31', source: 'ecb', date: '2027-06-10', time: '21:15', country: 'EU', countryName: 'ユーロ圏', flag: '🇪🇺', event: 'ECB 政策金利発表 & 総裁会見', importance: 'high', previous: '—', forecast: '—' },
     { id: 'static-32', source: 'boj', date: '2027-06-11', time: '12:00', country: 'JP', countryName: '日本', flag: '🇯🇵', event: '日銀 金融政策決定会合 結果公表 (時刻は目安)', importance: 'high', previous: '—', forecast: '—' },
+    { id: 'static-33', source: 'fomc', date: '2027-01-28', time: '04:00', country: 'US', countryName: '米国', flag: '🇺🇸', event: 'FOMC 政策金利発表 & 議長会見', importance: 'high', previous: '—', forecast: '—' },
+    { id: 'static-34', source: 'fomc', date: '2027-03-18', time: '03:00', country: 'US', countryName: '米国', flag: '🇺🇸', event: 'FOMC 政策金利発表 & 議長会見', importance: 'high', previous: '—', forecast: '—' },
+    { id: 'static-35', source: 'fomc', date: '2027-04-29', time: '03:00', country: 'US', countryName: '米国', flag: '🇺🇸', event: 'FOMC 政策金利発表 & 議長会見', importance: 'high', previous: '—', forecast: '—' },
+    { id: 'static-36', source: 'fomc', date: '2027-06-10', time: '03:00', country: 'US', countryName: '米国', flag: '🇺🇸', event: 'FOMC 政策金利発表 & 議長会見', importance: 'high', previous: '—', forecast: '—' },
 ];
 
 /** JST で書かれた日付・時刻を絶対時刻に変換する（閲覧端末のタイムゾーンに依存させない） */

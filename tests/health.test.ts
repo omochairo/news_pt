@@ -35,6 +35,15 @@ describe('evaluateHealth', () => {
         expect(evaluateHealth({ ...healthy, deadFeeds: [{ url: 'https://x/feed', reason: 'HTTP 410' }] }).problems).toEqual(['feed https://x/feed: HTTP 410']);
     });
 
+    it('件数が足りていても、7 日以上新しい記事が無い RSS・取れない日程・取れない詳細チャートは異常にする', () => {
+        const now = Date.parse(at);
+        const feed = (newest: string) => evaluateHealth({ ...healthy, feedNewest: [{ url: 'https://x/feed', newest }] }, now).problems;
+        expect(feed('2026-09-24T00:00:01.000Z')).toEqual([]);
+        expect(feed('2026-09-24T00:00:00.000Z')).toEqual(['feed https://x/feed: 最新の記事が 7 日前']);
+        expect(evaluateHealth({ ...healthy, calendarFailed: ['ecb'], historyFailed: ['^N225'] }).problems)
+            .toEqual(['calendar/ecb: 公式ページから取れない', 'world-markets/history ^N225: 取れない']);
+    });
+
     it('前回の記事を表示していても、0 件が 30 分以上続いた媒体は異常にする', () => {
         const now = Date.parse(at);
         const news = (since: string) => ({ counts: { nikkei: 30, reuters: 30 }, stale: false, emptySince: { reuters: since } });

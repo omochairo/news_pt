@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installDialog } from './dialog-polyfill';
 import WorldMarketsBoard from '../components/WorldMarketsBoard';
 import MarketTile from '../components/MarketTile';
 import Markets24hView from '../components/Markets24hView';
@@ -50,17 +51,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     return new Response(JSON.stringify(body), { status: 200 });
 });
 
-beforeAll(() => {
-    // jsdom は <dialog> のモーダル表示を持たないので最小限を足す
-    if (!HTMLDialogElement.prototype.showModal) {
-        HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
-        HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
-            if (!this.hasAttribute('open')) return;
-            this.removeAttribute('open');
-            this.dispatchEvent(new Event('close'));
-        };
-    }
-});
+beforeAll(installDialog);
 
 beforeEach(() => {
     vi.useFakeTimers({ now: NOW, toFake: ['Date'] });

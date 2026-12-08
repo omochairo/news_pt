@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { MARKETS } from '../lib/world-markets';
 import { SOURCES } from '../lib/sources';
+import { ECONOMIC_EVENTS } from '../lib/economic-calendar';
 
 vi.mock('axios', () => ({ default: { get: vi.fn() } }));
 import axios from 'axios';
@@ -26,7 +27,7 @@ function sparkFor(url: string, blocked = new Set<string>()) {
 }
 
 // 日本国債 10 年（財務省 CSV）の当月分。10 年は 11 列目
-const MOF_CSV = ['見出し', '基準日', 'R8.10.1,1,1,1,1,1,1,1,1,1,3.092', 'R8.10.2,1,1,1,1,1,1,1,1,1,3.104'].join('\r\n');
+const MOF_CSV = ['見出し,,,,,,,,,,', '基準日', 'R8.10.1,1,1,1,1,1,1,1,1,1,3.092', 'R8.10.2,1,1,1,1,1,1,1,1,1,3.104'].join('\r\n');
 
 function serveSpark(blocked = new Set<string>()) {
     get.mockImplementation(async (url: string) => ({ data: url.includes('mof.go.jp') ? MOF_CSV : sparkFor(url, blocked) }));
@@ -45,6 +46,8 @@ async function load<T>(path: string): Promise<T> {
 type Route = { GET: (req?: NextRequest) => Promise<Response> };
 
 beforeEach(() => {
+    // 国債の CSV（MOF_CSV）の直後。古すぎる行は現在値に使われない
+    vi.useFakeTimers({ now: new Date('2026-10-02T12:00:00Z'), toFake: ['Date'] });
     get.mockReset();
     vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -193,8 +196,10 @@ describe('/api/world-markets/history', () => {
 });
 
 describe('/api/health', () => {
-    async function loadHealth(news: Record<string, number>) {
+    const meeting = async () => [{ ...ECONOMIC_EVENTS[0], id: 'x', date: '2026-10-30', time: '12:00' }];
+    async function loadHealth(news: Record<string, number>, fetchEcbEvents: () => Promise<unknown[]> = meeting) {
         vi.resetModules();
+        vi.doMock('../lib/calendar-fetch', () => ({ fetchFomcEvents: meeting, fetchBojEvents: meeting, fetchEcbEvents }));
         vi.doMock('../lib/news-cache', async importOriginal => ({
             ...(await importOriginal<typeof import('../lib/news-cache')>()),
             getNews: async () => ({
@@ -236,5 +241,28 @@ describe('/api/health', () => {
             `world-markets/24h: 直近の取得が 0/${H24.length} 件（${Math.ceil(H24.length * 0.8)} 件未満）`,
             'news/cnn: 0 件',
         ]);
+    });
+
+    it('国債の当月分だけが取れないときも 503（件数の割合と詳細チャートには出ない）', async () => {
+        get.mockImplementation(async (url: string) => {
+            if (url.includes('jgbcm.csv')) throw new Error('blocked');
+            return { data: url.includes('mof.go.jp') ? MOF_CSV : sparkFor(url) };
+        });
+        const { GET } = await loadHealth(allNews);
+        const res = await GET();
+        expect(res.status).toBe(503);
+        expect((await res.json()).problems).toEqual(['world-markets JGB10Y: 値が無い']);
+    });
+
+    it('日程の公式ページ・詳細チャートが取れなければ 503 と原因を返す', async () => {
+        get.mockImplementation(async (url: string) => {
+            if (url.includes('mof.go.jp')) return { data: MOF_CSV };
+            if (url.includes('interval=30m')) throw new Error('blocked');
+            return { data: sparkFor(url) };
+        });
+        const { GET } = await loadHealth(allNews, async () => { throw new Error('blocked'); });
+        const res = await GET();
+        expect(res.status).toBe(503);
+        expect((await res.json()).problems).toEqual(['calendar/ecb: 公式ページから取れない', 'world-markets/history ^N225: 取れない']);
     });
 });

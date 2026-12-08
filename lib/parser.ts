@@ -16,6 +16,18 @@ export interface NewsItem {
 
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
+// 1 媒体にかける時間の合計。1 つの媒体が遅いだけで /api/news 全体が待たされないようにする
+const SOURCE_BUDGET_MS = 10000;
+// 後に予備や記事ページの取得が続くもの（RSS・一覧ページ）は、その分を残して切り上げる
+const FIRST_STEP_TIMEOUT_MS = 6000;
+const MIN_TIMEOUT_MS = 1000;
+
+/** 持ち時間を測り始める。返した関数は残り（ミリ秒）を返す */
+function startBudget(): () => number {
+    const end = Date.now() + SOURCE_BUDGET_MS;
+    return () => end - Date.now();
+}
+
 /** 株価・価格・為替レート・ETF・銘柄コード等のノイズパターン */
 const NOISE_PATTERNS = [
     /Stock Price/i,
@@ -145,12 +157,15 @@ async function fetchFromGoogleNewsRss(
     cleanSuffix?: string,
     extraCleaner?: (t: string) => string,
     publisher?: RegExp,
+    timeout = SOURCE_BUDGET_MS,
 ): Promise<NewsItem[]> {
+    // 持ち時間を使い切っていたら試さない（axios の timeout: 0 は無制限になる）
+    if (timeout < MIN_TIMEOUT_MS) return [];
     try {
         const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=ja&gl=JP&ceid=JP:ja`;
         const response = await axios.get(rssUrl, {
             headers: { 'User-Agent': USER_AGENT },
-            timeout: 10000,
+            timeout,
         });
 
         // Google News の見出しは末尾が必ず「 - 媒体名」。媒体名の表記揺れ（ロイター / Reuters 等）があるので
@@ -189,6 +204,13 @@ async function fetchFromWorRdf(rdfUrls: string[], source: NewsSource): Promise<N
 // 件数では気づけない（CoinDesk JAPAN の移転がそうだった）ので、/api/health で知らせる
 const deadFeeds = new Map<string, string>();
 
+// RSS ごとの、最も新しい記事の配信日時。更新が止まったまま古い記事を返し続ける RSS を /api/health で知らせる
+const feedNewest = new Map<string, string>();
+
+export function getFeedNewest(): { url: string; newest: string }[] {
+    return [...feedNewest].map(([url, newest]) => ({ url, newest }));
+}
+
 export function getDeadFeeds(): { url: string; reason: string }[] {
     return [...deadFeeds].map(([url, reason]) => ({ url, reason }));
 }
@@ -203,7 +225,7 @@ function permanentFailure(error: unknown): string | null {
 
 /**
  * 複数の RSS URL を並列に取得し、それぞれの新しい記事から交互に取って 1 本にする（重複は除く）。
- * 直列だと 1 本 8 秒のタイムアウトが URL 数だけ積み上がり、関数の実行上限を超えうる。
+ * 直列だと 1 本ごとのタイムアウトが URL 数だけ積み上がり、関数の実行上限を超えうる。
  */
 async function fetchRssUrls(
     urls: string[],
@@ -215,7 +237,7 @@ async function fetchRssUrls(
     const results = await Promise.allSettled(
         urls.map(url => axios.get(url, {
             headers: { 'User-Agent': USER_AGENT },
-            timeout: 8000,
+            timeout: FIRST_STEP_TIMEOUT_MS,
         }))
     );
 
@@ -229,7 +251,9 @@ async function fetchRssUrls(
             return;
         }
         deadFeeds.delete(urls[i]);
-        lists.push(parseRssXml(result.value.data, source, titleCleaner, categories).sort(compareByDateDesc));
+        const items = parseRssXml(result.value.data, source, titleCleaner, categories).sort(compareByDateDesc);
+        if (items[0]?.isoDate) feedNewest.set(urls[i], items[0].isoDate);
+        lists.push(items);
     });
 
     return interleave(lists);
@@ -244,10 +268,11 @@ const CNN_PUBLISHER = /^CNN/i;
  * 「ブルームバーグ」キーワードで記事（ニュース）のみを抽出
  */
 export async function fetchBloombergNews(): Promise<NewsItem[]> {
-    const items = await fetchFromGoogleNewsRss('ブルームバーグ when:2d', 'Bloomberg', 'Bloomberg.com', undefined, BLOOMBERG_PUBLISHER);
+    const left = startBudget();
+    const items = await fetchFromGoogleNewsRss('ブルームバーグ when:2d', 'Bloomberg', 'Bloomberg.com', undefined, BLOOMBERG_PUBLISHER, left());
     if (items.length > 0) return newest(items, 30);
 
-    return newest(await fetchFromGoogleNewsRss('ブルームバーグ ニュース when:2d', 'Bloomberg', 'Bloomberg', undefined, BLOOMBERG_PUBLISHER), 30);
+    return newest(await fetchFromGoogleNewsRss('ブルームバーグ ニュース when:2d', 'Bloomberg', 'Bloomberg', undefined, BLOOMBERG_PUBLISHER, left()), 30);
 }
 
 /**
@@ -255,10 +280,11 @@ export async function fetchBloombergNews(): Promise<NewsItem[]> {
  * 「ロイター」キーワードで記事（ニュース）のみを抽出
  */
 export async function fetchReutersNews(): Promise<NewsItem[]> {
-    const items = await fetchFromGoogleNewsRss('ロイター when:2d', 'Reuters', 'ロイター', undefined, REUTERS_PUBLISHER);
+    const left = startBudget();
+    const items = await fetchFromGoogleNewsRss('ロイター when:2d', 'Reuters', 'ロイター', undefined, REUTERS_PUBLISHER, left());
     if (items.length > 0) return newest(items, 30);
 
-    return newest(await fetchFromGoogleNewsRss('ロイター ニュース when:2d', 'Reuters', 'ロイター', undefined, REUTERS_PUBLISHER), 30);
+    return newest(await fetchFromGoogleNewsRss('ロイター ニュース when:2d', 'Reuters', 'ロイター', undefined, REUTERS_PUBLISHER, left()), 30);
 }
 
 /**
@@ -266,10 +292,11 @@ export async function fetchReutersNews(): Promise<NewsItem[]> {
  * 写真の説明文だけのページも多く配信されていて、新しい順にするとそれが記事を押し出す
  */
 export async function fetchCNNNews(): Promise<NewsItem[]> {
-    const items = await fetchFromGoogleNewsRss('site:cnn.co.jp when:2d', 'CNN', 'CNN.co.jp');
+    const left = startBudget();
+    const items = await fetchFromGoogleNewsRss('site:cnn.co.jp when:2d', 'CNN', 'CNN.co.jp', undefined, undefined, left());
     if (items.length > 0) return items.slice(0, 30);
 
-    return (await fetchFromGoogleNewsRss('CNN when:2d', 'CNN', 'CNN.co.jp', undefined, CNN_PUBLISHER)).slice(0, 30);
+    return (await fetchFromGoogleNewsRss('CNN when:2d', 'CNN', 'CNN.co.jp', undefined, CNN_PUBLISHER, left())).slice(0, 30);
 }
 
 /**
@@ -282,12 +309,13 @@ export async function fetchNikkeiNews(): Promise<NewsItem[]> {
         'https://assets.wor.jp/rss/rdf/nikkei/news.rdf',
         'https://assets.wor.jp/rss/rdf/nikkei/business.rdf',
     ];
+    const left = startBudget();
     const items = await fetchFromWorRdf(rdfUrls, 'Nikkei');
 
     // 4 本から均等に取るので、市況（markets）の記事が減りすぎないよう多めに残す
     if (items.length > 0) return items.slice(0, 60);
 
-    return fetchFromGoogleNewsRss('site:nikkei.com when:1d', 'Nikkei', '日本経済新聞');
+    return fetchFromGoogleNewsRss('site:nikkei.com when:1d', 'Nikkei', '日本経済新聞', undefined, undefined, left());
 }
 
 /**
@@ -299,11 +327,12 @@ export async function fetchMinkabuFXNews(): Promise<NewsItem[]> {
         'https://assets.wor.jp/rss/rdf/minkabufx/stock.rdf',
         'https://assets.wor.jp/rss/rdf/minkabufx/commodity.rdf',
     ];
+    const left = startBudget();
     const items = await fetchFromWorRdf(rdfUrls, 'MinkabuFX');
 
     if (items.length > 0) return items.slice(0, 30);
 
-    return fetchFromGoogleNewsRss('みんかぶ FX when:1d', 'MinkabuFX');
+    return fetchFromGoogleNewsRss('みんかぶ FX when:1d', 'MinkabuFX', undefined, undefined, undefined, left());
 }
 
 /**
@@ -316,6 +345,7 @@ export async function fetchCryptoNews(): Promise<NewsItem[]> {
         'https://www.nadanews.com/feed/',
     ];
 
+    const left = startBudget();
     const allItems = await fetchRssUrls(cryptoRssUrls, 'Crypto', 'Crypto RSS');
 
     if (allItems.length > 0) {
@@ -323,7 +353,7 @@ export async function fetchCryptoNews(): Promise<NewsItem[]> {
     }
 
     // フォールバック: Google News RSS
-    return fetchFromGoogleNewsRss('暗号資産 OR ビットコイン OR イーサリアム when:2d', 'Crypto');
+    return fetchFromGoogleNewsRss('暗号資産 OR ビットコイン OR イーサリアム when:2d', 'Crypto', undefined, undefined, undefined, left());
 }
 
 // 日銀の新着情報のうち、市場に関係しない事務連絡（採用・説明会・なりすまし注意など）
@@ -369,12 +399,13 @@ export async function fetchZaiFXNews(): Promise<NewsItem[]> {
  * 東洋経済オンライン (公式 RSS)。半分以上が生活・キャリアの記事なので、配信のカテゴリで経済・ビジネスに絞る
  */
 export async function fetchToyoKeizaiNews(): Promise<NewsItem[]> {
+    const left = startBudget();
     // 見出しの末尾に「 | 政治・経済・投資 | 東洋経済オンライン」が付く
     const items = await fetchRssUrls(['https://toyokeizai.net/list/feed/rss'], 'ToyoKeizai', 'ToyoKeizai RSS',
         t => t.replace(/\s*[|｜][^|｜]*[|｜]\s*東洋経済オンライン\s*$/, ''),
         ['政治・経済・投資', 'ビジネス']);
     // RSS にも見出しにも有料の印が無いので、記事ページの構造化データで確かめる
-    return enrichFromPage(items.slice(0, 30), html => ({ paid: isNotFreeByJsonLd(html) }));
+    return enrichFromPage(items.slice(0, 30), html => ({ paid: isNotFreeByJsonLd(html) }), left());
 }
 
 /** 構造化データ（JSON-LD）の isAccessibleForFree が false なら有料。東洋経済の有料記事のページにだけ入っている */
@@ -400,11 +431,11 @@ function isArticlePage(html: string): boolean {
  * 記事ページを取り、inspect の結果で paywall と（無ければ）配信日時を補う。
  * 取れなかった・記事ページでなかった記事はそのまま出し（有料の印なし）、次回の取得で確かめ直す
  */
-async function enrichFromPage(items: NewsItem[], inspect: (html: string) => PageInfo): Promise<NewsItem[]> {
-    const unknown = items.filter(item => !pageInfoByUrl.has(item.url));
+async function enrichFromPage(items: NewsItem[], inspect: (html: string) => PageInfo, timeout: number): Promise<NewsItem[]> {
+    const unknown = timeout < MIN_TIMEOUT_MS ? [] : items.filter(item => !pageInfoByUrl.has(item.url));
     const results = await Promise.allSettled(unknown.map(item => axios.get(item.url, {
         headers: { 'User-Agent': USER_AGENT },
-        timeout: 8000,
+        timeout,
         responseType: 'text',
     })));
     results.forEach((result, i) => {
@@ -463,10 +494,11 @@ export function parseDiamondList(html: string): NewsItem[] {
  * 記事ページで配信日時と有料かどうかを確かめる。一覧が取れないときは Google News（有料の判定なし）に切り替える
  */
 export async function fetchDiamondNews(now: Date = new Date()): Promise<NewsItem[]> {
+    const left = startBudget();
     const results = await Promise.allSettled(DIAMOND_THEMES.map(theme =>
         axios.get(`https://diamond.jp/list/theme/${encodeURIComponent(theme)}`, {
             headers: { 'User-Agent': USER_AGENT },
-            timeout: 8000,
+            timeout: FIRST_STEP_TIMEOUT_MS,
             responseType: 'text',
         })));
     const lists: NewsItem[][] = [];
@@ -483,12 +515,12 @@ export async function fetchDiamondNews(now: Date = new Date()): Promise<NewsItem
     const listed = interleave(lists);
 
     if (listed.length > 0) {
-        const items = await enrichFromPage(listed.slice(0, 30), inspectDiamondPage);
+        const items = await enrichFromPage(listed.slice(0, 30), inspectDiamondPage, left());
         return items.filter(item => !item.isoDate || now.getTime() - new Date(item.isoDate).getTime() <= DIAMOND_MAX_AGE_MS);
     }
 
     const items = await fetchFromGoogleNewsRss(
         'site:diamond.jp -site:zai.diamond.jp (株価 OR 株式 OR 金利 OR 円安 OR 円高 OR 決算 OR 日銀 OR 景気 OR 物価 OR 為替 OR 投資) when:3d',
-        'Diamond', 'ダイヤモンド・オンライン');
+        'Diamond', 'ダイヤモンド・オンライン', undefined, undefined, left());
     return items.slice(0, 30);
 }

@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { getArticleMeta } from './article-meta';
 import type { NewsCategory } from './categorizer';
-import { type FeedData, collectBySources, compareByDateDesc, countByCategory, filterItems } from './feed';
+import { type FeedData, collectBySources, compareByDateDesc, countByCategory, dropCrossSourceDuplicates, filterItems } from './feed';
 import type { NewsItem, NewsSource } from './parser';
 import { SOURCES } from './sources';
 
@@ -32,7 +32,7 @@ export function useNewsFilter(data: FeedData | null, { initialSources, hiddenUrl
         });
     }, []);
 
-    const sourceItems = useMemo(() => collectBySources(data, sources), [data, sources]);
+    const sourceItems = useMemo(() => dropCrossSourceDuplicates(collectBySources(data, sources)), [data, sources]);
     const categoryCounts = useMemo(() => countByCategory(sourceItems), [sourceItems]);
     const items = useMemo(
         () => filterItems(sourceItems, { search, category, hiddenUrls }).sort(compareByDateDesc),

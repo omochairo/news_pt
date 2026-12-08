@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import { DailyHistory } from '@/lib/history';
 import { formatNewsTime } from '@/lib/news-time';
-import { useEscape } from '@/lib/use-escape';
+import ModalDialog, { closeModal } from './ModalDialog';
 import { SOURCE_CONFIGS } from './SourceToggle';
 
 interface HistoryListProps {
@@ -12,7 +12,6 @@ interface HistoryListProps {
 }
 
 export default function HistoryList({ historyData, onClose }: HistoryListProps) {
-    useEscape(onClose);
     const sortedDates = useMemo(() => {
         return historyData.map(h => h.date).sort((a, b) => b.localeCompare(a));
     }, [historyData]);
@@ -26,8 +25,8 @@ export default function HistoryList({ historyData, onClose }: HistoryListProps) 
     }, [historyData, selectedDate]);
 
     return (
-        <div className="bookmark-overlay" onClick={onClose} style={{ zIndex: 60 }}>
-            <div className="bookmark-panel glass-panel" style={{ width: '800px', maxWidth: '95vw', height: '85vh', display: 'flex', flexDirection: 'column' }} role="dialog" aria-modal="true" aria-label="記事アーカイブ" onClick={e => e.stopPropagation()}>
+        <ModalDialog label="記事アーカイブ" className="bookmark-overlay" onClose={onClose}>
+            <div className="bookmark-panel glass-panel" style={{ width: '800px', maxWidth: '95vw', height: '85vh', display: 'flex', flexDirection: 'column' }}>
                 {/* Header */}
                 <div className="px-6 py-4 border-b border-[var(--card-border)] flex items-center justify-between">
                     <h3 className="text-lg font-bold flex items-center gap-2">
@@ -35,7 +34,7 @@ export default function HistoryList({ historyData, onClose }: HistoryListProps) 
                         <span className="text-xs font-mono text-[var(--text-secondary)] ml-2">過去 {historyData.length} 日分</span>
                     </h3>
                     <button
-                        onClick={onClose}
+                        onClick={closeModal}
                         aria-label="閉じる"
                         className="p-2 rounded-lg hover:bg-[var(--card-border)] transition-colors text-[var(--text-secondary)] hover:text-white"
                     >
@@ -77,7 +76,7 @@ export default function HistoryList({ historyData, onClose }: HistoryListProps) 
                             </div>
                         ) : (
                             <div className="space-y-3">
-                                <h4 className="text-sm font-bold text-white mb-4 pl-2 border-l-2 border-white">{activeRecord.date} の全取得記事</h4>
+                                <h4 className="text-sm font-bold text-white mb-4 pl-2 border-l-2 border-white">{activeRecord.date} の記事</h4>
                                 {activeRecord.items.map((item, idx) => (
                                     <a
                                         key={`${item.url}-${idx}`}
@@ -109,6 +108,6 @@ export default function HistoryList({ historyData, onClose }: HistoryListProps) 
                     </div>
                 </div>
             </div>
-        </div>
+        </ModalDialog>
     );
 }
