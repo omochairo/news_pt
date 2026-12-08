@@ -13,6 +13,8 @@ interface SplitViewFeedProps {
     onBookmark?: (item: NewsItem) => void;
     bookmarkedUrls?: Set<string>;
     readUrls?: Set<string>;
+    /** 「未読のみ」のときの既読 URL。隠さないなら null */
+    hiddenUrls?: ReadonlySet<string> | null;
     onMarkRead?: (url: string) => void;
 }
 
@@ -27,8 +29,8 @@ const PANEL_STYLES = {
     B: { border: 'border-amber-500', text: 'text-amber-400', dot: 'bg-amber-500' },
 } as const;
 
-function FeedPanel({ label, initialSources, data, onBookmark, bookmarkedUrls, readUrls, onMarkRead }: FeedPanelProps) {
-    const { search, setSearch, category, setCategory, sources, toggleSource, categoryCounts, items } = useNewsFilter(data, { initialSources });
+function FeedPanel({ label, initialSources, data, onBookmark, bookmarkedUrls, readUrls, hiddenUrls, onMarkRead }: FeedPanelProps) {
+    const { search, setSearch, category, setCategory, sources, toggleSource, categoryCounts, items } = useNewsFilter(data, { initialSources, hiddenUrls });
     const style = PANEL_STYLES[label];
 
     return (

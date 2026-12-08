@@ -1,11 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { collectBySources, compareByDateDesc, countByCategory, filterItems } from '../lib/feed';
+import { collectBySources, compareByDateDesc, countByCategory, dropCrossSourceDuplicates, filterItems } from '../lib/feed';
 import { formatNewsTime } from '../lib/news-time';
 import { toIsoDate } from '../lib/parser';
 import type { NewsItem } from '../lib/parser';
 
 const item = (title: string, isoDate?: string, source: NewsItem['source'] = 'Nikkei'): NewsItem => ({
     title, url: `https://example.com/${encodeURIComponent(title)}`, source, isoDate,
+});
+
+describe('dropCrossSourceDuplicates', () => {
+    it('別の媒体の同じ見出し（全角・空白の違いを含む）は、12 時間以内なら 1 件にする', () => {
+        const a = item('東京株式（大引け）＝３８８円高、反発', '2026-10-01T06:30:00Z', 'MinkabuFX');
+        const b = item('東京株式(大引け)=388円高、 反発', '2026-10-01T07:00:00Z', 'Kabutan');
+        expect(dropCrossSourceDuplicates([a, b])).toEqual([a]);
+        expect(dropCrossSourceDuplicates([b])).toEqual([b]);
+    });
+
+    it('同じ媒体の定型の見出し・日が違う記事・日時の分からない記事は残す', () => {
+        const items = [
+            item('前場コメント', '2026-10-01T02:00:00Z', 'TradersWeb'),
+            item('前場コメント', '2026-10-01T03:00:00Z', 'TradersWeb'),
+            item('前場コメント', '2026-10-02T03:00:00Z', 'Kabutan'),
+            item('前場コメント', undefined, 'MinkabuFX'),
+            item('前場コメント', undefined, 'ZaiFX'),
+        ];
+        expect(dropCrossSourceDuplicates(items)).toEqual(items);
+    });
 });
 
 describe('配信日時', () => {

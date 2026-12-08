@@ -5,6 +5,9 @@ export const MIN_QUOTE_RATIO = 0.8;
 /** 媒体の 0 件がこれ以上続いたら、前回の記事を表示していても異常（一時的な失敗は許す） */
 export const MAX_NEWS_EMPTY_MS = 30 * 60 * 1000;
 
+/** RSS の最も新しい記事がこれより古ければ異常（年末年始や大型連休に更新が止まる媒体があるので長めに取る） */
+export const MAX_FEED_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
 export interface HealthInput {
     world: { lastFetch: LastFetch | null; expected: number };
     h24: { lastFetch: LastFetch | null; expected: number };
@@ -15,6 +18,14 @@ export interface HealthInput {
     news: { counts: Record<string, number>; stale: boolean; emptySince?: Record<string, string> } | null;
     /** ドメインや URL が無くなった RSS（同じ媒体の別の RSS が取れていると、件数には出ない） */
     deadFeeds?: { url: string; reason: string }[];
+    /** RSS ごとの、最も新しい記事の配信日時（更新が止まっていても、件数には出ない） */
+    feedNewest?: { url: string; newest: string }[];
+    /** 公式ページから取れなかった中央銀行の日程（画面は手動の予定表か前回の日程で埋まる） */
+    calendarFailed?: string[];
+    /** Yahoo 以外から取る銘柄のうち、値が無いもの（1 銘柄だけなので、件数の割合には出ない） */
+    missingQuotes?: string[];
+    /** 詳細チャートを取れなかった銘柄（画面は前回の推移で埋まることがある） */
+    historyFailed?: string[];
 }
 
 export interface HealthReport {
@@ -49,5 +60,12 @@ export function evaluateHealth(input: HealthInput, now = Date.now()): HealthRepo
         }
     }
     for (const { url, reason } of input.deadFeeds ?? []) problems.push(`feed ${url}: ${reason}`);
+    for (const { url, newest } of input.feedNewest ?? []) {
+        const age = now - Date.parse(newest);
+        if (age >= MAX_FEED_AGE_MS) problems.push(`feed ${url}: 最新の記事が ${Math.floor(age / 86_400_000)} 日前`);
+    }
+    for (const source of input.calendarFailed ?? []) problems.push(`calendar/${source}: 公式ページから取れない`);
+    for (const symbol of input.missingQuotes ?? []) problems.push(`world-markets ${symbol}: 値が無い`);
+    for (const symbol of input.historyFailed ?? []) problems.push(`world-markets/history ${symbol}: 取れない`);
     return { ok: problems.length === 0, problems };
 }

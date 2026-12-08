@@ -50,6 +50,15 @@ export function evaluateAlerts(
     return { alerts, next };
 }
 
+/** 通知を出せなかった銘柄を、判定前の段階に戻す。その後に別のタブが書き換えていれば触らない */
+export function revertAlert(state: AlertState, alert: MoveAlert, before: AlertState): AlertState {
+    if (state[alert.symbol] !== alert.level) return state;
+    const reverted = { ...state };
+    if (alert.symbol in before) reverted[alert.symbol] = before[alert.symbol];
+    else delete reverted[alert.symbol];
+    return reverted;
+}
+
 // --- 設定と状態の保存（端末ごと） ---
 
 export const ALERTS_ENABLED_KEY = 'vantage-point-move-alerts';

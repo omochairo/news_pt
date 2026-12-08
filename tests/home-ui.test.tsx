@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { installDialog } from './dialog-polyfill';
 import type { NewsItem, NewsSource } from '../lib/parser';
 
 vi.mock('next/link', () => ({
@@ -32,6 +33,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     return new Response('', { status: 404 });
 });
 
+beforeAll(installDialog);
 beforeEach(() => {
     vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
     localStorage.clear();
@@ -170,14 +172,45 @@ describe('ニュース画面', () => {
         fireEvent.click(document.querySelector('.bookmark-overlay')!);
     });
 
-    it('Esc でモーダルを閉じる', async () => {
+    it('モーダルは <dialog> で開き、ブラウザが閉じたとき（Esc）・背景を押したときに片付け、中を押しても閉じない', async () => {
         await renderHome();
-        for (const name of ['過去の記事アーカイブ', 'ブックマーク']) {
-            fireEvent.click(screen.getAllByRole('button', { name })[0]);
-            expect(screen.getByRole('dialog')).toBeTruthy();
-            fireEvent.keyDown(document, { key: 'Escape' });
+        for (const name of ['過去の記事アーカイブ', 'ブックマーク', '経済カレンダー']) {
+            const openModal = () => fireEvent.click(screen.getAllByRole('button', { name: new RegExp(name) })[0]);
+            openModal();
+            const dialog = screen.getByRole<HTMLDialogElement>('dialog');
+            expect(dialog.tagName).toBe('DIALOG');
+            expect(dialog.hasAttribute('open')).toBe(true);
+            fireEvent.click(dialog.firstElementChild!);
+            expect(screen.queryByRole('dialog')).toBeTruthy();
+            act(() => dialog.close()); // Esc はブラウザが <dialog> を閉じる
+            expect(screen.queryByRole('dialog')).toBeNull();
+            openModal();
+            fireEvent.click(screen.getByRole('dialog'));
             expect(screen.queryByRole('dialog')).toBeNull();
         }
+    });
+
+    it('2 画面表示でも「未読のみ」「有料」を切り替えられ、両方のパネルに効く', async () => {
+        const read = (newsBody.crypto as NewsItem[])[0];
+        localStorage.setItem('vantage-point-read-urls', JSON.stringify([read.url]));
+        localStorage.setItem('vantage-point-viewmode', 'split');
+        render(<Home />);
+        await screen.findByText(read.title);
+        fireEvent.click(screen.getByRole('button', { name: '未読のみ' }));
+        expect(screen.queryByText(read.title)).toBeNull();
+        expect(screen.getByText('米大統領が演説を行った')).toBeTruthy();
+        expect(localStorage.getItem('vantage-point-unread-only')).toBe('1');
+        expect(screen.getByRole('button', { name: /有料 ON/ })).toBeTruthy();
+    });
+
+    it('媒体とカテゴリの選択状態を読み上げに伝える', async () => {
+        await renderHome();
+        const source = screen.getByRole('button', { name: /CNN Japan/ });
+        expect(source.getAttribute('aria-pressed')).toBe('true');
+        fireEvent.click(source);
+        expect(source.getAttribute('aria-pressed')).toBe('false');
+        const tabs = [...document.querySelectorAll('.category-tab')];
+        expect(tabs.map(t => t.getAttribute('aria-pressed'))).toEqual(tabs.map((_, i) => String(i === 0)));
     });
 
     it('別のタブでのブックマーク・既読の変更を反映する', async () => {

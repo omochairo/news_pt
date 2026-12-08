@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 describe('jgb-cache: 財務省が落ちているとき', () => {
-    it('古い値を返す間は、毎回取りに行かず 1 分あけて取り直す', async () => {
+    it('取れない間は、毎回取りに行かず 1 分あけて取り直す', async () => {
         const { getJgbQuote } = await import('../lib/jgb-cache');
         get.mockResolvedValueOnce({ data: CSV });
         expect((await getJgbQuote())?.price).toBe(2.15);
@@ -33,14 +33,14 @@ describe('jgb-cache: 財務省が落ちているとき', () => {
         // キャッシュ切れ（1 時間後）から障害
         vi.setSystemTime(new Date('2026-11-03T01:00:01Z'));
         get.mockRejectedValue(new Error('timeout'));
-        expect((await getJgbQuote())?.price).toBe(2.15);
+        expect(await getJgbQuote()).toBeNull();
         const afterFail = get.mock.calls.length;
         expect(afterFail).toBeGreaterThan(afterFirst);
 
         // 30 秒後・50 秒後の要求は財務省に取りに行かない
         for (const sec of [30, 50]) {
             vi.setSystemTime(new Date(Date.parse('2026-11-03T01:00:01Z') + sec * 1000));
-            expect((await getJgbQuote())?.price).toBe(2.15);
+            expect(await getJgbQuote()).toBeNull();
         }
         expect(get.mock.calls.length).toBe(afterFail);
 
@@ -67,7 +67,7 @@ describe('jgb-cache: 財務省が落ちているとき', () => {
 
         vi.setSystemTime(new Date('2026-11-03T01:00:01Z'));
         get.mockResolvedValue({ data: '<html>メンテナンス中</html>' });
-        expect((await getJgbQuote())?.price).toBe(2.15);
+        expect(await getJgbQuote()).toBeNull();
 
         // 1 分後に復旧した CSV（新しい基準日）を拾う
         vi.setSystemTime(new Date('2026-11-03T01:01:10Z'));

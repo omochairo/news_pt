@@ -9,15 +9,19 @@ const ORIGIN = 'https://app.example';
 function loadSw() {
     const listeners: Record<string, (e: unknown) => void> = {};
     const store = new Map<string, unknown>();
+    const keyOf = (req: { url: string } | string) => (typeof req === 'string' ? req : req.url);
     const cache = {
-        put: async (req: { url: string }, res: unknown) => { store.delete(req.url); store.set(req.url, res); },
+        put: async (req: { url: string } | string, res: unknown) => { const url = keyOf(req); store.delete(url); store.set(url, res); },
         keys: async () => [...store.keys()].map(url => ({ url })),
         delete: async (req: { url: string }) => store.delete(req.url),
     };
-    const caches = { open: async () => cache, match: async (req: { url: string }) => store.get(req.url) };
+    const caches = {
+        open: async () => cache,
+        match: async (req: { url: string } | string) => store.get(keyOf(req)),
+    };
     const fetch = vi.fn(async () => ({ status: 200, clone: () => 'copy' }));
     const self = { addEventListener: (t: string, fn: (e: unknown) => void) => { listeners[t] = fn; }, location: { origin: ORIGIN } };
-    vm.runInNewContext(readFileSync(join(__dirname, '../public/sw.js'), 'utf8'), { self, caches, fetch, URL, console: { warn: vi.fn() } });
+    vm.runInNewContext(readFileSync(join(__dirname, '../public/sw.js'), 'utf8'), { self, caches, fetch, URL, Response, console: { warn: vi.fn() } });
 
     /** SW が応答を引き受けたら true */
     async function request(url: string) {
@@ -37,7 +41,13 @@ function loadSw() {
         for (let i = 0; i < pending.length; i++) await pending[i];
         return handled;
     }
-    return { request, store, fetch };
+    /** ページの移動。SW が返した応答 */
+    async function navigate(url: string) {
+        let response: Promise<unknown> | undefined;
+        listeners.fetch({ request: { url, method: 'GET', mode: 'navigate' }, respondWith: (p: Promise<unknown>) => { response = p; } });
+        return response;
+    }
+    return { request, navigate, store, fetch };
 }
 
 describe('sw.js: fetch', () => {
@@ -52,6 +62,21 @@ describe('sw.js: fetch', () => {
             'https://other.example/pixel.png',
         ]) expect(await request(url)).toBe(false);
         expect([...store.keys()]).toEqual([`${ORIGIN}/_next/static/chunks/a.js`, `${ORIGIN}/manifest.json`]);
+    });
+
+    it('オフラインでは、開いたことのあるページはキャッシュから（? 以降は問わない）、無ければオフラインの案内を返す', async () => {
+        const { navigate, store, fetch } = loadSw();
+        await navigate(`${ORIGIN}/?a=1`);
+        await navigate(`${ORIGIN}/?b=2`);
+        await Promise.resolve();
+        expect([...store.keys()]).toEqual([`${ORIGIN}/`]);
+        fetch.mockRejectedValue(new Error('offline'));
+        expect(await navigate(`${ORIGIN}/?source=pwa`)).toBe('copy');
+        const res = await navigate(`${ORIGIN}/markets`) as Response;
+        expect(res.status).toBe(503);
+        expect(await res.text()).toContain('オフラインのため');
+        store.set(`${ORIGIN}/markets`, 'markets');
+        expect(await navigate(`${ORIGIN}/markets`)).toBe('markets');
     });
 
     it('キャッシュがあれば先に返し、裏で取り直した応答に替える。取り直しに失敗しても残す', async () => {

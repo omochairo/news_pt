@@ -10,6 +10,7 @@ import {
     evaluateAlerts,
     readAlertState,
     readAlertsEnabled,
+    revertAlert,
     saveAlertState,
     saveAlertsEnabled,
 } from '@/lib/move-alerts';
@@ -80,11 +81,20 @@ export function MoveAlertsWatcher() {
                 const now = Date.now();
                 const fresh = body.quotes.filter(q => now - new Date(q.to).getTime() <= STALE_MS);
                 // 判定の直前に読み直す（別のタブが先に通知していれば重ねない）
-                const { alerts, next } = evaluateAlerts(fresh, readAlertState());
+                const before = readAlertState();
+                const { alerts, next } = evaluateAlerts(fresh, before);
+                // 通知を出し終える前に保存する（出している間に、別のタブが同じ通知を出さないように）
                 saveAlertState(next);
                 for (const alert of alerts) {
                     const quote = fresh.find(q => q.symbol === alert.symbol);
-                    if (quote) await showMoveNotification(alert, quote);
+                    if (!quote) continue;
+                    try {
+                        await showMoveNotification(alert, quote);
+                    } catch (e) {
+                        // 出せなかった銘柄だけ通知済みを取り消して次の回に出し直し、残りの銘柄は続ける
+                        console.error(`Move alert failed for ${alert.symbol}:`, e);
+                        saveAlertState(revertAlert(readAlertState(), alert, before));
+                    }
                 }
             } catch {
                 // 次の回に任せる

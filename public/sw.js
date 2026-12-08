@@ -38,6 +38,27 @@ function isStaticAsset(url) {
     return url.pathname.startsWith(BUILD_ASSET_PREFIX) || /^\/[^/]+\.(ico|png|svg|json)$/.test(url.pathname);
 }
 
+// オフラインで、開いたことのないページを開いたとき。別のページの HTML を返すと、URL と中身が食い違う
+function offlinePage() {
+    const html = `<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>オフライン | Vantage Point</title>
+<style>
+body { margin: 0; min-height: 100vh; display: grid; place-content: center; gap: 16px; padding: 24px; text-align: center; background: #0a0e14; color: #e5e7eb; font-family: sans-serif; }
+a { color: #60a5fa; }
+</style>
+</head>
+<body>
+<p>オフラインのため、このページを表示できません。</p>
+<p><a href="">もう一度読み込む</a>　<a href="/">ニュース画面へ</a></p>
+</body>
+</html>`;
+    return new Response(html, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+}
+
 async function putAndTrim(request, response) {
     const cache = await caches.open(CACHE_NAME);
     await cache.put(request, response);
@@ -59,14 +80,17 @@ self.addEventListener('fetch', (event) => {
     // キャッシュを先に返すと、デプロイ後も古い HTML が古い JS チャンクを参照し続けて
     // 更新が反映されない・チャンク読み込みに失敗する。
     if (event.request.mode === 'navigate') {
+        // ? 以降が違っても同じページなので、1 つにまとめて持つ
+        const { origin, pathname } = new URL(event.request.url);
+        const page = origin + pathname;
         event.respondWith(
             fetch(event.request).then((networkResponse) => {
                 if (networkResponse && networkResponse.status === 200) {
                     const cacheCopy = networkResponse.clone();
-                    caches.open(CACHE_NAME).then((cache) => cache.put(event.request, cacheCopy));
+                    caches.open(CACHE_NAME).then((cache) => cache.put(page, cacheCopy));
                 }
                 return networkResponse;
-            }).catch(() => caches.match(event.request).then((cached) => cached || caches.match('/')))
+            }).catch(() => caches.match(page).then((cached) => cached || offlinePage()))
         );
         return;
     }

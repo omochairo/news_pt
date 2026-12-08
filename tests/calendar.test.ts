@@ -103,11 +103,55 @@ describe('/api/calendar', () => {
         vi.useRealTimers();
     });
 
-    it('12 時間はキャッシュを返し、取得元へは行かない', async () => {
-        const fomc = vi.fn(async () => [] as EconomicEvent[]);
-        const { GET } = await loadRoute({ fetchFomcEvents: fomc, fetchEcbEvents: async () => [], fetchBojEvents: async () => [] });
+    it('取れていれば 12 時間はキャッシュを返し、取得元へは行かない', async () => {
+        vi.useFakeTimers({ now: new Date('2026-10-01T00:00:00Z'), toFake: ['Date'] });
+        const fomc = vi.fn(async () => [ev('a', '2026-10-29', '03:00')]);
+        const { GET } = await loadRoute({ fetchFomcEvents: fomc, fetchEcbEvents: fomc, fetchBojEvents: fomc });
+        const res = await GET();
+        expect(res.headers.get('Cache-Control')).toContain('s-maxage=21600');
+        vi.setSystemTime(new Date('2026-10-01T11:59:00Z'));
         await GET();
-        await GET();
-        expect(fomc).toHaveBeenCalledTimes(1);
+        expect(fomc).toHaveBeenCalledTimes(3);
+        vi.useRealTimers();
+    });
+
+    it('取れなかった取得元だけ 1 分後に取り直し、その間は CDN にも短く置く。前に取れた日程は残す', async () => {
+        vi.useFakeTimers({ now: new Date('2026-10-01T00:00:00Z'), toFake: ['Date'] });
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const ok = vi.fn(async () => [ev('a', '2026-10-29', '03:00')]);
+        const ecb = vi.fn(async () => [ev('ecb-live', '2026-10-28', '22:15')]);
+        ecb.mockRejectedValueOnce(new Error('timeout'));
+        const { GET } = await loadRoute({ fetchFomcEvents: ok, fetchEcbEvents: ecb, fetchBojEvents: ok });
+        const ids = async (res: Response) => ((await res.json()).events as EconomicEvent[]).map(e => e.id);
+
+        const failed = await GET();
+        expect(failed.headers.get('Cache-Control')).toBe('public, max-age=60, s-maxage=60');
+        expect(await ids(failed)).toContain('static-4');
+
+        vi.setSystemTime(new Date('2026-10-01T00:01:00Z'));
+        const recovered = await GET();
+        expect(recovered.headers.get('Cache-Control')).toContain('s-maxage=21600');
+        expect(await ids(recovered)).toContain('ecb-live');
+        expect(ok).toHaveBeenCalledTimes(2);
+
+        vi.setSystemTime(new Date('2026-10-01T12:01:00Z'));
+        ecb.mockRejectedValueOnce(new Error('timeout'));
+        expect(await ids(await GET())).toContain('ecb-live');
+        vi.useRealTimers();
+    });
+
+    it('公式の日程に翌年分がまだ無ければ、その先を手動の予定表で補う（失敗扱いにしない）', async () => {
+        const fomc = async () => [{ ...ev('fomc-live', '2026-12-10', '04:00'), source: 'fomc' as const }];
+        const { GET } = await loadRoute({ fetchFomcEvents: fomc, fetchEcbEvents: fomc, fetchBojEvents: fomc });
+        const fomcDates = async () => {
+            const res = await GET();
+            expect(res.headers.get('Cache-Control')).toContain('s-maxage=21600');
+            return ((await res.json()).events as EconomicEvent[]).filter(e => e.event.startsWith('FOMC') || e.id === 'fomc-live').map(e => e.date);
+        };
+        vi.useFakeTimers({ now: new Date('2026-12-09T00:00:00Z'), toFake: ['Date'] });
+        expect(new Set(await fomcDates())).toEqual(new Set(['2026-12-10', '2027-01-28', '2027-03-18', '2027-04-29', '2027-06-10']));
+        vi.setSystemTime(new Date('2026-12-12T00:00:00Z'));
+        expect(await fomcDates()).toEqual(['2027-01-28', '2027-03-18', '2027-04-29', '2027-06-10']);
+        vi.useRealTimers();
     });
 });

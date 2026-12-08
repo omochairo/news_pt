@@ -108,13 +108,14 @@ export default function Home() {
     }, []);
     const bookmarkedUrls = useMemo(() => new Set(bookmarks.map(b => b.url)), [bookmarks]);
 
+    const hiddenUrls = unreadOnly ? readUrls : null;
     const shownData = useMemo(() => (data && hidePaywall ? withoutPaywall(data) : data), [data, hidePaywall]);
     const {
         search: searchQuery, setSearch: setSearchQuery,
         category: activeCategory, setCategory: setActiveCategory,
         sources: activeSources, toggleSource: handleSourceToggle,
         categoryCounts, items: timelineItems,
-    } = useNewsFilter(shownData, { initialSources: ALL_SOURCES, hiddenUrls: unreadOnly ? readUrls : null });
+    } = useNewsFilter(shownData, { initialSources: ALL_SOURCES, hiddenUrls });
 
     const trendKeywords: TrendKeyword[] = useMemo(
         () => extractTrendKeywords(shownData ? SOURCES.flatMap(s => shownData[s.key] || []) : [], 10),
@@ -130,6 +131,36 @@ export default function Home() {
 
     // トレンドキーワードタップ時の切り替え
     const handleKeywordClick = (word: string) => setSearchQuery(searchQuery === word ? '' : word);
+
+    // どの表示モードにも効くので、2 画面表示にも同じボタンを出す
+    const visibilityButtons = (
+        <>
+            <button
+                onClick={toggleUnreadOnly}
+                aria-pressed={unreadOnly}
+                className={`flex-shrink-0 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                    unreadOnly
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
+                        : 'bg-[var(--card-bg)] text-gray-400 border-[var(--card-border)] hover:text-gray-200'
+                }`}
+                title="既読の記事を隠す"
+            >
+                {unreadOnly ? '✓ 未読のみ' : '未読のみ'}
+            </button>
+            <button
+                onClick={toggleHidePaywall}
+                aria-pressed={!hidePaywall}
+                className={`flex-shrink-0 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                    hidePaywall
+                        ? 'bg-[var(--card-bg)] text-gray-400 border-[var(--card-border)] hover:text-gray-200 line-through'
+                        : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                }`}
+                title={hidePaywall ? '有料記事を表示する' : '有料記事を隠す'}
+            >
+                {hidePaywall ? '🔒 有料 OFF' : '🔒 有料 ON'}
+            </button>
+        </>
+    );
 
     return (
         <MarketDataProvider>
@@ -252,6 +283,8 @@ export default function Home() {
                         <div role="status" className="text-xs text-amber-400">更新に失敗しました（前回の記事を表示中）</div>
                     )}
 
+                    {viewMode === 'split' && <div className="flex items-center gap-2">{visibilityButtons}</div>}
+
                     {/* Single View Mode の場合の統合フィルター */}
                     {viewMode !== 'split' && (
                         <>
@@ -278,30 +311,7 @@ export default function Home() {
                                         </svg>
                                     </div>
                                 </div>
-                                <button
-                                    onClick={toggleUnreadOnly}
-                                    aria-pressed={unreadOnly}
-                                    className={`flex-shrink-0 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
-                                        unreadOnly
-                                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
-                                            : 'bg-[var(--card-bg)] text-gray-400 border-[var(--card-border)] hover:text-gray-200'
-                                    }`}
-                                    title="既読の記事を隠す"
-                                >
-                                    {unreadOnly ? '✓ 未読のみ' : '未読のみ'}
-                                </button>
-                                <button
-                                    onClick={toggleHidePaywall}
-                                    aria-pressed={!hidePaywall}
-                                    className={`flex-shrink-0 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
-                                        hidePaywall
-                                            ? 'bg-[var(--card-bg)] text-gray-400 border-[var(--card-border)] hover:text-gray-200 line-through'
-                                            : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
-                                    }`}
-                                    title={hidePaywall ? '有料記事を表示する' : '有料記事を隠す'}
-                                >
-                                    {hidePaywall ? '🔒 有料 OFF' : '🔒 有料 ON'}
-                                </button>
+                                {visibilityButtons}
                                 </div>
 
                                 {/* Trend Keywords Cloud */}
@@ -361,6 +371,7 @@ export default function Home() {
                     /* DUAL PANEL SPLIT VIEW MODE */
                     <SplitViewFeed
                         data={shownData}
+                        hiddenUrls={hiddenUrls}
                         onBookmark={handleBookmark}
                         bookmarkedUrls={bookmarkedUrls}
                         readUrls={readUrls}

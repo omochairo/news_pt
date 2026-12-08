@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { BookmarkedItem, removeBookmark } from '@/lib/bookmarks';
-import { useEscape } from '@/lib/use-escape';
+import ModalDialog, { closeModal } from './ModalDialog';
 import { SOURCE_CONFIGS } from './SourceToggle';
 
 interface BookmarkListProps {
@@ -12,15 +12,14 @@ interface BookmarkListProps {
 }
 
 export default function BookmarkList({ bookmarks, onUpdate, onClose }: BookmarkListProps) {
-    useEscape(onClose);
     const handleRemove = (url: string) => {
         const updated = removeBookmark(url);
         onUpdate(updated);
     };
 
     return (
-        <div className="bookmark-overlay" onClick={onClose}>
-            <div className="bookmark-panel glass-panel" role="dialog" aria-modal="true" aria-label="ブックマーク一覧" onClick={e => e.stopPropagation()}>
+        <ModalDialog label="ブックマーク一覧" className="bookmark-overlay" onClose={onClose}>
+            <div className="bookmark-panel glass-panel">
                 {/* Header */}
                 <div className="px-6 py-4 border-b border-[var(--card-border)] flex items-center justify-between">
                     <h3 className="text-lg font-bold flex items-center gap-2">
@@ -28,7 +27,7 @@ export default function BookmarkList({ bookmarks, onUpdate, onClose }: BookmarkL
                         <span className="text-xs font-mono text-[var(--text-secondary)] ml-2">{bookmarks.length} 件</span>
                     </h3>
                     <button
-                        onClick={onClose}
+                        onClick={closeModal}
                         aria-label="閉じる"
                         className="p-2 rounded-lg hover:bg-[var(--card-border)] transition-colors text-[var(--text-secondary)] hover:text-white"
                     >
@@ -86,6 +85,6 @@ export default function BookmarkList({ bookmarks, onUpdate, onClose }: BookmarkL
                     )}
                 </div>
             </div>
-        </div>
+        </ModalDialog>
     );
 }

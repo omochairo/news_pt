@@ -30,6 +30,29 @@ export function collectBySources(data: FeedData | null, sources: Set<NewsSource>
     return items;
 }
 
+const DUPLICATE_WINDOW_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * 同じ見出しの記事が別の媒体からも来ていたら、先にある方だけを残す（みんかぶと株探など）。
+ * 毎日同じ見出しの定型記事を消さないよう、配信が 12 時間以内のものに限る。
+ * 選択中の媒体を集めた後にかける（先に除くと、残した方の媒体を外したときに記事が消える）
+ */
+export function dropCrossSourceDuplicates(items: NewsItem[]): NewsItem[] {
+    const kept = new Map<string, NewsItem[]>();
+    return items.filter(item => {
+        const key = normalizeText(item.title).replace(/\s+/g, '').toLowerCase();
+        const same = kept.get(key);
+        if (!same) {
+            kept.set(key, [item]);
+            return true;
+        }
+        // 配信日時の無い記事は、差が NaN か無限大になり、同じ記事とはみなさない
+        if (same.some(k => k.source !== item.source && Math.abs(toEpoch(k) - toEpoch(item)) <= DUPLICATE_WINDOW_MS)) return false;
+        same.push(item);
+        return true;
+    });
+}
+
 function toEpoch(item: NewsItem): number {
     const t = item.isoDate ? new Date(item.isoDate).getTime() : NaN;
     return Number.isNaN(t) ? -Infinity : t;

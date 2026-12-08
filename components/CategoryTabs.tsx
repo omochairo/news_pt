@@ -22,6 +22,7 @@ export default function CategoryTabs({ activeCategory, onCategoryChange, counts 
                         <button
                             key={cat.id}
                             onClick={() => onCategoryChange(cat.id)}
+                            aria-pressed={isActive}
                             className={`category-tab ${isActive ? 'category-tab-active' : ''}`}
                             title={cat.label}
                         >
