@@ -2,12 +2,15 @@
 
 import React, { useEffect, useState } from 'react';
 import { EconomicEvent, ECONOMIC_EVENTS, getUpcomingEvents, getEventTimeLeft } from '@/lib/economic-calendar';
+import { useEscape } from '@/lib/use-escape';
 
 interface EconomicCalendarProps {
     onClose: () => void;
 }
 
 export default function EconomicCalendar({ onClose }: EconomicCalendarProps) {
+    useEscape(onClose);
+
     // 開いたままでもカウントダウンが進むよう、1分ごとに再計算する
     const [now, setNow] = useState(() => new Date());
     useEffect(() => {
@@ -33,7 +36,7 @@ export default function EconomicCalendar({ onClose }: EconomicCalendarProps) {
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-            <div className="glass-panel w-full max-w-4xl max-h-[85vh] flex flex-col border border-[var(--card-border)] rounded-2xl shadow-2xl overflow-hidden">
+            <div className="glass-panel w-full max-w-4xl max-h-[85vh] flex flex-col border border-[var(--card-border)] rounded-2xl shadow-2xl overflow-hidden" role="dialog" aria-modal="true" aria-label="経済指標・重要イベントカレンダー">
                 {/* Header */}
                 <div className="px-6 py-4 border-b border-[var(--card-border)] flex items-center justify-between bg-[#12161d]">
                     <div className="flex items-center gap-3">
@@ -49,6 +52,7 @@ export default function EconomicCalendar({ onClose }: EconomicCalendarProps) {
                     </div>
                     <button
                         onClick={onClose}
+                        aria-label="閉じる"
                         className="text-gray-400 hover:text-white transition-colors p-2 rounded-lg hover:bg-white/10 text-xl font-bold"
                     >
                         ✕

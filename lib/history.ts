@@ -1,16 +1,53 @@
-import { NewsItem } from './parser';
+import type { NewsItem } from './parser';
 
 const HISTORY_KEY = 'vantage-point-history';
 const MAX_ITEMS_PER_DAY = 300;
+const MAX_DAYS = 30;
 
-function toEpoch(item: NewsItem): number {
+const jstDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' });
+
+/** アーカイブの表示に使う項目だけを残す（localStorage の容量を抑える） */
+export type HistoryItem = Pick<NewsItem, 'title' | 'url' | 'source' | 'isoDate'>;
+
+export interface DailyHistory {
+    date: string; // YYYY-MM-DD format
+    items: HistoryItem[];
+}
+
+function toEpoch(item: HistoryItem): number {
     const t = item.isoDate ? new Date(item.isoDate).getTime() : NaN;
     return Number.isNaN(t) ? 0 : t;
 }
 
-export interface DailyHistory {
-    date: string; // YYYY-MM-DD format
-    items: NewsItem[];
+function toHistoryItem({ title, url, source, isoDate }: HistoryItem): HistoryItem {
+    return { title, url, source, isoDate };
+}
+
+function isHistoryItem(value: unknown): value is HistoryItem {
+    const v = value as Partial<HistoryItem> | null;
+    return !!v && typeof v === 'object' && typeof v.url === 'string' && typeof v.title === 'string';
+}
+
+/** 保存値を読む。壊れた日・記事は捨て、残りを使う */
+function parseHistory(raw: string | null): DailyHistory[] {
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+        .filter((d): d is { date: string; items: unknown[] } => !!d && typeof d.date === 'string' && Array.isArray(d.items))
+        .map(d => ({ date: d.date, items: d.items.filter(isHistoryItem).map(toHistoryItem) }));
+}
+
+/** 保存する。容量を超えたら、当日だけになるまで古い日から削って入れ直す */
+function write(history: DailyHistory[]) {
+    for (let days = history; ; days = days.slice(1)) {
+        try {
+            localStorage.setItem(HISTORY_KEY, JSON.stringify(days));
+            return;
+        } catch (e) {
+            const full = e instanceof DOMException && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED');
+            if (!full || days.length <= 1) throw e;
+        }
+    }
 }
 
 /**
@@ -20,49 +57,24 @@ export function saveToDailyHistory(news: NewsItem[]) {
     if (typeof window === 'undefined' || news.length === 0) return;
 
     try {
-        const raw = localStorage.getItem(HISTORY_KEY);
-        const parsed: unknown = raw ? JSON.parse(raw) : [];
-        let history: DailyHistory[] = Array.isArray(parsed) ? parsed : [];
+        const history = getDailyHistory();
+        const todayDate = jstDay.format(new Date());
 
-        // 日本時間の YYYY-MM-DD を取得
-        const now = new Date();
-        const jstOffset = 9 * 60; // 9 hours in minutes
-        const jstDate = new Date(now.getTime() + (jstOffset + now.getTimezoneOffset()) * 60000);
-        const todayDate = `${jstDate.getFullYear()}-${String(jstDate.getMonth() + 1).padStart(2, '0')}-${String(jstDate.getDate()).padStart(2, '0')}`;
-        
-        // 該当日の履歴レコードを探す
-        let todayRecord = history.find(h => h.date === todayDate);
-        if (!todayRecord) {
-            todayRecord = { date: todayDate, items: [] };
-            history.push(todayRecord);
+        let today = history.find(h => h.date === todayDate);
+        if (!today) {
+            today = { date: todayDate, items: [] };
+            history.push(today);
         }
 
-        // 既存のURLセットを作成して重複をチェック
-        const existingUrls = new Set(todayRecord.items.map(i => i.url));
-        let addedCount = 0;
-        
-        news.forEach(item => {
-            if (!existingUrls.has(item.url)) {
-                todayRecord!.items.push(item);
-                addedCount++;
-            }
-        });
+        const existingUrls = new Set(today.items.map(i => i.url));
+        const added = news.filter(item => !existingUrls.has(item.url));
+        if (added.length === 0) return;
 
-        if (addedCount > 0) {
-            // 時間順（新しい順）にソート。表示用の time は "14:00" と "7/22 14:00" が混ざり
-            // 文字列比較では前日の記事が上に来るので、isoDate で比べる
-            todayRecord.items.sort((a, b) => toEpoch(b) - toEpoch(a));
-            // 1日あたりの件数に上限を設けて localStorage の容量超過を防ぐ
-            if (todayRecord.items.length > MAX_ITEMS_PER_DAY) {
-                todayRecord.items = todayRecord.items.slice(0, MAX_ITEMS_PER_DAY);
-            }
-            
-            // 最大過去30日分だけ保持してストレージ容量を節約
-            if (history.length > 30) {
-                history = history.slice(-30);
-            }
-            localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
-        }
+        // 新しい順に並べ、1 日あたりの件数と日数に上限を設ける
+        today.items = [...today.items, ...added.map(toHistoryItem)]
+            .sort((a, b) => toEpoch(b) - toEpoch(a))
+            .slice(0, MAX_ITEMS_PER_DAY);
+        write(history.slice(-MAX_DAYS));
     } catch (e) {
         console.error('Failed to save daily history', e);
     }
@@ -74,9 +86,7 @@ export function saveToDailyHistory(news: NewsItem[]) {
 export function getDailyHistory(): DailyHistory[] {
     if (typeof window === 'undefined') return [];
     try {
-        const raw = localStorage.getItem(HISTORY_KEY);
-        const parsed: unknown = raw ? JSON.parse(raw) : [];
-        return Array.isArray(parsed) ? parsed : [];
+        return parseHistory(localStorage.getItem(HISTORY_KEY));
     } catch {
         return [];
     }

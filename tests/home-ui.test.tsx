@@ -16,7 +16,7 @@ const NOW = new Date('2026-10-01T03:00:00Z');
 let seq = 0;
 function news(source: NewsSource, title: string, minutesAgo: number): NewsItem {
     seq++;
-    return { title, url: `https://example.com/${source}/${seq}`, source, time: '11:00', isoDate: new Date(NOW.getTime() - minutesAgo * 60_000).toISOString() };
+    return { title, url: `https://example.com/${source}/${seq}`, source, isoDate: new Date(NOW.getTime() - minutesAgo * 60_000).toISOString() };
 }
 
 let newsBody: Record<string, unknown>;
@@ -161,13 +161,35 @@ describe('ニュース画面', () => {
         await renderHome();
         fireEvent.click(screen.getByTitle('経済指標・重要イベントカレンダー'));
         await screen.findByText('日銀 会合（テスト）');
-        fireEvent.click(screen.getAllByRole('button', { name: '✕' })[0]);
+        fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('button', { name: '閉じる' })[0]);
         expect(screen.queryByText('Economic Calendar & Central Bank Schedules')).toBeNull();
 
         fireEvent.click(screen.getByRole('button', { name: '過去の記事アーカイブ' }));
         const panel = (await screen.findByText(/記事アーカイブ/)).closest('.bookmark-panel') as HTMLElement;
         expect(within(panel).getByText('2026-10-01')).toBeTruthy();
         fireEvent.click(document.querySelector('.bookmark-overlay')!);
+    });
+
+    it('Esc でモーダルを閉じる', async () => {
+        await renderHome();
+        for (const name of ['過去の記事アーカイブ', 'ブックマーク']) {
+            fireEvent.click(screen.getAllByRole('button', { name })[0]);
+            expect(screen.getByRole('dialog')).toBeTruthy();
+            fireEvent.keyDown(document, { key: 'Escape' });
+            expect(screen.queryByRole('dialog')).toBeNull();
+        }
+    });
+
+    it('別のタブでのブックマーク・既読の変更を反映する', async () => {
+        const { container } = await renderHome();
+        const { url } = (newsBody.cnn as NewsItem[])[0];
+        localStorage.setItem('vantage-point-bookmarks', JSON.stringify([{ url, title: 'x', source: 'CNN', savedAt: '' }]));
+        act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'vantage-point-bookmarks' })); });
+        expect(container.querySelector('.bookmark-badge')?.textContent).toBe('1');
+        expect(screen.queryByText('✓ 既読')).toBeNull();
+        localStorage.setItem('vantage-point-read-urls', JSON.stringify([url]));
+        act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'vantage-point-read-urls' })); });
+        expect(screen.getAllByText('✓ 既読')).toHaveLength(1);
     });
 
     it('LAST SYNC は受け取った時刻でなくサーバーの取得時刻、更新ボタンはキャッシュを通さず取り直させる', async () => {

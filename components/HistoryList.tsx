@@ -2,6 +2,8 @@
 
 import React, { useState, useMemo } from 'react';
 import { DailyHistory } from '@/lib/history';
+import { formatNewsTime } from '@/lib/news-time';
+import { useEscape } from '@/lib/use-escape';
 import { SOURCE_CONFIGS } from './SourceToggle';
 
 interface HistoryListProps {
@@ -10,6 +12,7 @@ interface HistoryListProps {
 }
 
 export default function HistoryList({ historyData, onClose }: HistoryListProps) {
+    useEscape(onClose);
     const sortedDates = useMemo(() => {
         return historyData.map(h => h.date).sort((a, b) => b.localeCompare(a));
     }, [historyData]);
@@ -24,7 +27,7 @@ export default function HistoryList({ historyData, onClose }: HistoryListProps) 
 
     return (
         <div className="bookmark-overlay" onClick={onClose} style={{ zIndex: 60 }}>
-            <div className="bookmark-panel glass-panel" style={{ width: '800px', maxWidth: '95vw', height: '85vh', display: 'flex', flexDirection: 'column' }} onClick={e => e.stopPropagation()}>
+            <div className="bookmark-panel glass-panel" style={{ width: '800px', maxWidth: '95vw', height: '85vh', display: 'flex', flexDirection: 'column' }} role="dialog" aria-modal="true" aria-label="記事アーカイブ" onClick={e => e.stopPropagation()}>
                 {/* Header */}
                 <div className="px-6 py-4 border-b border-[var(--card-border)] flex items-center justify-between">
                     <h3 className="text-lg font-bold flex items-center gap-2">
@@ -33,6 +36,7 @@ export default function HistoryList({ historyData, onClose }: HistoryListProps) 
                     </h3>
                     <button
                         onClick={onClose}
+                        aria-label="閉じる"
                         className="p-2 rounded-lg hover:bg-[var(--card-border)] transition-colors text-[var(--text-secondary)] hover:text-white"
                     >
                         <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -92,7 +96,7 @@ export default function HistoryList({ historyData, onClose }: HistoryListProps) 
                                                 {item.source}
                                             </span>
                                             <span className="text-[10px] text-[var(--text-secondary)] font-mono">
-                                                {item.time || 'N/A'}
+                                                {formatNewsTime(item.isoDate) || 'N/A'}
                                             </span>
                                         </div>
                                         <h4 className="text-sm font-medium leading-snug group-hover:text-white transition-colors">

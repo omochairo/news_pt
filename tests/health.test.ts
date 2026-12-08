@@ -31,6 +31,10 @@ describe('evaluateHealth', () => {
         expect(evaluateHealth({ ...healthy, news: null }).problems).toEqual(['news: 取得できない']);
     });
 
+    it('件数が足りていても、無くなった RSS があれば異常にする', () => {
+        expect(evaluateHealth({ ...healthy, deadFeeds: [{ url: 'https://x/feed', reason: 'HTTP 410' }] }).problems).toEqual(['feed https://x/feed: HTTP 410']);
+    });
+
     it('前回の記事を表示していても、0 件が 30 分以上続いた媒体は異常にする', () => {
         const now = Date.parse(at);
         const news = (since: string) => ({ counts: { nikkei: 30, reuters: 30 }, stale: false, emptySince: { reuters: since } });

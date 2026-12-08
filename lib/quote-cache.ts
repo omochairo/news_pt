@@ -4,6 +4,8 @@
  */
 
 const CACHE_TTL_MS = 60 * 1000;
+// 取れなくなった銘柄の前回値を残す期間。1 日を過ぎると騰落率の基準（前日終値）も合わなくなる
+const KEEP_PREVIOUS_MS = 24 * 60 * 60 * 1000;
 
 export interface QuotesSnapshot<Q> {
     quotes: Record<string, Q>;
@@ -21,6 +23,8 @@ export function createQuoteCache<Q extends { symbol: string }>(fetchAll: () => P
     // キャッシュが切れた瞬間に同時に来たリクエストが、それぞれ外部へ取りに行かないようにする
     let inflight: Promise<Q[]> | null = null;
     let lastFetch: LastFetch | null = null;
+    // 銘柄ごとに、最後に取れた時刻
+    const fetchedAt = new Map<string, number>();
 
     /** キャッシュ（1分）か、切れていれば取り直した値。一度も取れていないまま失敗したら null */
     async function get(): Promise<QuotesSnapshot<Q> | null> {
@@ -32,7 +36,13 @@ export function createQuoteCache<Q extends { symbol: string }>(fetchAll: () => P
                 lastFetch = { at: new Date(now).toISOString(), count: fresh.length };
                 // 取れなかった銘柄は直前の値を残す（一部のバッチが落ちても画面から消えないように）
                 const merged = { ...(memoryCache?.quotes ?? {}) };
-                for (const q of fresh) merged[q.symbol] = q;
+                for (const q of fresh) {
+                    merged[q.symbol] = q;
+                    fetchedAt.set(q.symbol, now);
+                }
+                for (const symbol of Object.keys(merged)) {
+                    if (now - (fetchedAt.get(symbol) ?? 0) >= KEEP_PREVIOUS_MS) delete merged[symbol];
+                }
                 // 全滅した回も timestamp は進める（取得元に遮断されている間、毎リクエスト取りに行かないように）
                 const updatedAt = fresh.length > 0 || !memoryCache ? new Date(now).toISOString() : memoryCache.updatedAt;
                 memoryCache = { quotes: merged, updatedAt, timestamp: now };

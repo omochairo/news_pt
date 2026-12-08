@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TICKER_SYMBOLS, toTickerData } from '../lib/market-data';
-import { MARKETS, WorldQuote } from '../lib/world-markets';
+import { MARKETS, WorldQuote, formatChange } from '../lib/world-markets';
 
 const quote = (symbol: string, price: number, change: number): WorldQuote => ({
     symbol,
@@ -28,6 +28,14 @@ describe('ティッカー', () => {
         expect(by['USD/JPY']).toMatchObject({ price: '150.12', change: '+0.50', changePercent: '+0.33%', direction: 'up', history: [149.6234, 150.1234] });
         expect(by['原油WTI']).toMatchObject({ price: '$70.00', change: '-1.40', changePercent: '-1.96%', direction: 'down' });
         expect(by['BTC/JPY']).toMatchObject({ price: '13,192,263', direction: 'flat' });
+    });
+
+    it('丸めて 0 になる値は -0.00 でなく ±0.00', () => {
+        const usd = toTickerData({ 'JPY=X': { ...quote('JPY=X', 150, 0), change: -0.004, changePercent: -0.003 } })[0];
+        expect(usd).toMatchObject({ change: '±0.00', changePercent: '±0.00%' });
+        expect(formatChange(-0.004, 2)).toBe('±0.00');
+        expect(formatChange(-0.006, 2)).toBe('-0.01');
+        expect(formatChange(0.004, 3)).toBe('+0.004');
     });
 
     it('取れていない銘柄は -- で返す', () => {

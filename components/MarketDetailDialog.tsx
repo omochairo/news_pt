@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { HISTORY_RANGES, HistoryRange, MarketDef, QuoteHistory, WorldQuote, formatChange, formatPrice } from '@/lib/world-markets';
 import { RELATED_SYMBOLS, pickRelatedNews } from '@/lib/related-news';
 import type { NewsItem } from '@/lib/parser';
+import { formatNewsTime } from '@/lib/news-time';
 
 const W = 600;
 const H = 220;
@@ -82,7 +83,7 @@ function RelatedNews({ symbol }: { symbol: string }) {
                                 className="block text-xs leading-snug text-gray-200 hover:text-white hover:underline"
                             >
                                 {item.title}
-                                <span className="ml-1.5 text-[10px] font-mono text-[var(--text-secondary)]">{item.source} {item.time}</span>
+                                <span className="ml-1.5 text-[10px] font-mono text-[var(--text-secondary)]">{item.source} {formatNewsTime(item.isoDate)}</span>
                             </a>
                         </li>
                     ))}

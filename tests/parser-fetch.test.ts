@@ -11,6 +11,7 @@ import {
     fetchToyoKeizaiNews,
     fetchTradersWebNews,
     fetchZaiFXNews,
+    getDeadFeeds,
     inspectDiamondPage,
     isNotFreeByJsonLd,
     fetchCryptoNews,
@@ -99,6 +100,26 @@ describe('RSS を直接取る媒体', () => {
         expect((await fetchCryptoNews()).map(i => i.source)).toEqual(['Crypto']);
     });
 
+    it('無くなった RSS（ドメイン消滅・404・410）を記録し、一時的な失敗は含めず、取れたら消す', async () => {
+        const fail = (error: object) => get.mockImplementation(async (url: string) => {
+            if (url.includes('nadanews')) throw Object.assign(new Error('x'), error);
+            return { data: rss(many('crypto', 3)) };
+        });
+        const dead = () => getDeadFeeds().map(f => [f.url, f.reason]);
+        fail({ code: 'ECONNABORTED' });
+        expect(await fetchCryptoNews()).toHaveLength(3);
+        expect(dead()).toEqual([]);
+        fail({ code: 'ENOTFOUND' });
+        await fetchCryptoNews();
+        expect(dead()).toEqual([['https://www.nadanews.com/feed/', 'ドメインが見つからない']]);
+        fail({ response: { status: 410 } });
+        await fetchCryptoNews();
+        expect(dead()).toEqual([['https://www.nadanews.com/feed/', 'HTTP 410']]);
+        respond(() => rss(many('crypto', 3)));
+        await fetchCryptoNews();
+        expect(dead()).toEqual([]);
+    });
+
     it('みんかぶ 30 件・暗号資産 30 件で打ち切る', async () => {
         respond(url => rss(many(url, 20)));
         expect(await fetchMinkabuFXNews()).toHaveLength(30);
@@ -161,8 +182,8 @@ describe('追加した媒体', () => {
         ).join('')}</channel></rss>`;
         respond(url => {
             if (url.endsWith('/rss')) return feed;
-            if (url.endsWith('/101')) return '<script type="application/ld+json">{"isAccessibleForFree": "False"}</script>';
-            if (url.endsWith('/102')) return '<html>無料記事</html>';
+            if (url.endsWith('/101')) return '<script type="application/ld+json">{"@type": "NewsArticle", "isAccessibleForFree": "False"}</script>';
+            if (url.endsWith('/102')) return '<script type="application/ld+json">{"@type": "NewsArticle"}</script>無料記事';
             return null; // 103 は取得失敗
         });
         const items = await fetchToyoKeizaiNews();
@@ -172,6 +193,17 @@ describe('追加した媒体', () => {
         get.mockClear();
         await fetchToyoKeizaiNews();
         expect(get.mock.calls.map(([u]) => u)).toEqual(['https://toyokeizai.net/list/feed/rss', 'https://toyokeizai.net/articles/-/103']);
+    });
+
+    it('東洋経済: 200 で返ったログイン画面は「無料」と覚えず、次の取得で確かめ直す', async () => {
+        let login = true;
+        respond(url => {
+            if (url.endsWith('/rss')) return '<rss><channel><item><title>決算の分析記事 | ビジネス | 東洋経済オンライン</title><link>https://toyokeizai.net/articles/-/111</link><category>ビジネス</category></item></channel></rss>';
+            return login ? '<html>ログインしてください</html>' : '<script>{"@type": "NewsArticle", "isAccessibleForFree": "False"}</script>';
+        });
+        expect((await fetchToyoKeizaiNews())[0].paywall).toBeUndefined();
+        login = false;
+        expect((await fetchToyoKeizaiNews())[0].paywall).toBe(true);
     });
 
     it('isNotFreeByJsonLd: 有料記事の構造化データだけに当たる', () => {
@@ -190,7 +222,7 @@ describe('追加した媒体', () => {
           </div>
         </article>`).join('')}</div>`;
     const diamondPage = (type: 'GOLD' | 'NORMAL', published: string) =>
-        `<meta name="cXenseParse:dia-articletype" content="${type}"><script type="application/ld+json">{"datePublished": "${published}"}</script>`;
+        `<meta name="cXenseParse:dia-articletype" content="${type}"><script type="application/ld+json">{"@type": "NewsArticle", "datePublished": "${published}"}</script>`;
 
     it('ダイヤモンド: テーマ一覧から拾い、記事ページで配信日時と有料（GOLD）を確かめ、7 日より古い記事は出さない', async () => {
         respond(url => {
@@ -217,6 +249,18 @@ describe('追加した媒体', () => {
             ['203', true, '2026-10-08T22:00:00.000Z'],
         ]);
         expect(items[0]).toMatchObject({ title: 'みずほ証券が「野村超え」宣言、提携戦略の全容', source: 'Diamond' });
+    });
+
+    it('ダイヤモンド: 各テーマの上から交互に取り、先頭のテーマの古い記事で 30 件の枠を埋めない', async () => {
+        const base: Record<string, number> = { '銀行・証券・金融': 1000, '予測・分析': 2000, 'マネー・投資': 3000 };
+        respond(url => {
+            const theme = Object.keys(base).find(t => url.includes(encodeURIComponent(t)));
+            return theme ? diamondList(Array.from({ length: 24 }, (_, i) => ({ id: base[theme] + i, title: `${theme}の記事その${i}` }))) : null;
+        });
+        const ids = (await fetchDiamondNews()).map(i => Number(i.url.split('/').pop()));
+        expect(ids).toHaveLength(30);
+        expect(ids.slice(0, 4)).toEqual([1000, 2000, 3000, 1001]);
+        expect(ids.filter(id => id >= 3000)).toHaveLength(10);
     });
 
     it('ダイヤモンド: 記事ページが取れなくても、一覧の鍵マークで有料にする', async () => {

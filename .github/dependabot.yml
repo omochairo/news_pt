@@ -2,13 +2,18 @@ version: 2
 updates:
   - package-ecosystem: npm
     directory: /
+    # main へのマージ 1 回ごとに Netlify の本番デプロイ（15 クレジット）がかかるので、月 1 回にまとめる（#47・#60）
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 5
     ignore:
       # 型は実行環境（CI の Node 22）に合わせる。Node を上げるときに一緒に手で上げる
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # typescript-eslint が TypeScript 7 に未対応で、lint が起動しない（#21）。対応したら外す
+      # https://github.com/typescript-eslint/typescript-eslint/issues/10940
+      - dependency-name: "typescript"
+        versions: [">=7"]
     groups:
       # @vitest/coverage-v8 は同じバージョンの vitest を peer に要求する
       vitest:
@@ -18,6 +23,10 @@ updates:
         patterns: ["next", "eslint-config-next"]
       react:
         patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
+      # 残りは、メジャー更新を除いて 1 つの PR にまとめる
+      others:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

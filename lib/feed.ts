@@ -1,6 +1,7 @@
 import type { NewsItem, NewsSource } from './parser';
 import { SOURCES, type NewsKey } from './sources';
-import { categorizeArticle, type NewsCategory } from './categorizer';
+import type { NewsCategory } from './categorizer';
+import { getArticleMeta } from './article-meta';
 
 /** /api/news のレスポンス（媒体ごとの記事配列） */
 export type FeedData = Partial<Record<NewsKey, NewsItem[]>>;
@@ -28,13 +29,25 @@ export function compareByDateDesc(a: NewsItem, b: NewsItem): number {
     return tb > ta ? 1 : -1;
 }
 
+/** 検索語・カテゴリ・既読で絞り込む（元の配列は変えない） */
+export function filterItems(
+    items: NewsItem[],
+    { search, category, hiddenUrls }: { search: string; category: NewsCategory; hiddenUrls: ReadonlySet<string> | null },
+): NewsItem[] {
+    const query = search.toLowerCase();
+    return items.filter(item =>
+        (!query || item.title.toLowerCase().includes(query))
+        && (category === 'all' || getArticleMeta(item).category === category)
+        && !hiddenUrls?.has(item.url));
+}
+
 /** カテゴリタブに出す件数 */
 export function countByCategory(items: NewsItem[]): Record<NewsCategory, number> {
     const counts: Record<NewsCategory, number> = {
         all: items.length, fx: 0, stocks: 0, bonds: 0, commodities: 0, crypto: 0, economy: 0,
     };
     for (const item of items) {
-        const cat = categorizeArticle(item.title);
+        const cat = getArticleMeta(item).category;
         if (cat !== 'all') counts[cat]++;
     }
     return counts;

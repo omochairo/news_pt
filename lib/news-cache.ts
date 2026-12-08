@@ -60,8 +60,11 @@ export type NewsSource = NewsKey;
 // 媒体ごとに、0 件が続いている最初の時刻（取れたら消す）。/api/health が長く続く停止を見つけるのに使う
 let emptySince: Partial<Record<NewsSource, string>> = {};
 
+// 前回の記事を残すのはここまで。止まった媒体の古い記事が、最終更新だけ新しいまま出続けないように
+const KEEP_PREVIOUS_MS = 24 * 60 * 60 * 1000;
+
 /**
- * 0 件だった媒体は前回の記事を残す（一時的な失敗で画面から媒体ごと消えないように）。
+ * 0 件だった媒体は、24 時間までは前回の記事を残す（一時的な失敗で画面から媒体ごと消えないように）。
  * 残したかどうかに関わらず、0 件になった時刻は emptySince に記録する
  */
 function keepPreviousOnEmpty(fresh: NewsData, now: number): NewsData {
@@ -69,7 +72,9 @@ function keepPreviousOnEmpty(fresh: NewsData, now: number): NewsData {
     const next: typeof emptySince = {};
     for (const source of NEWS_SOURCES) {
         if (fresh[source].length > 0) continue;
-        next[source] = emptySince[source] ?? new Date(now).toISOString();
+        const since = emptySince[source] ?? new Date(now).toISOString();
+        next[source] = since;
+        if (now - Date.parse(since) >= KEEP_PREVIOUS_MS) continue;
         const previous = memoryCache?.data[source];
         if (previous && previous.length > 0) merged[source] = previous;
     }

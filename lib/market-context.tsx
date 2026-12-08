@@ -1,7 +1,8 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useState } from 'react';
 import { SymbolMarketData } from './market-data';
+import { usePolling } from './use-polling';
 
 const MARKET_REFRESH_MS = 60 * 1000;
 
@@ -12,35 +13,36 @@ interface MarketDataValue {
 
 const MarketDataContext = createContext<MarketDataValue>({ ticker: [], related: [] });
 
+/** 値の変わっていない銘柄は前回のオブジェクトを使い回す（Sparkline が 1 分ごとに全部描き直さないように） */
+export function reuseUnchanged(prev: SymbolMarketData[], next: SymbolMarketData[]): SymbolMarketData[] {
+    const bySymbol = new Map(prev.map(d => [d.symbol, d]));
+    return next.map(d => {
+        const old = bySymbol.get(d.symbol);
+        return old && JSON.stringify(old) === JSON.stringify(d) ? old : d;
+    });
+}
+
 /**
- * /api/market を1分ごとに取得し、ティッカーと各記事の Sparkline に配る
+ * /api/market を1分ごとに取得し、ティッカーと各記事の Sparkline に配る（タブが裏にある間は止まる）
  */
 export function MarketDataProvider({ children }: { children: React.ReactNode }) {
     const [data, setData] = useState<MarketDataValue>({ ticker: [], related: [] });
 
-    useEffect(() => {
-        let cancelled = false;
-
-        async function fetchData() {
-            try {
-                const res = await fetch('/api/market', { cache: 'no-store' });
-                if (!res.ok) throw new Error('Market API failed');
-                const json = await res.json();
-                if (!cancelled && Array.isArray(json.data)) {
-                    setData({ ticker: json.data, related: Array.isArray(json.related) ? json.related : [] });
-                }
-            } catch (e) {
-                console.error('Market data error:', e);
+    usePolling(async () => {
+        try {
+            const res = await fetch('/api/market', { cache: 'no-store' });
+            if (!res.ok) throw new Error('Market API failed');
+            const json = await res.json();
+            if (Array.isArray(json.data)) {
+                setData(prev => ({
+                    ticker: reuseUnchanged(prev.ticker, json.data),
+                    related: reuseUnchanged(prev.related, Array.isArray(json.related) ? json.related : []),
+                }));
             }
+        } catch (e) {
+            console.error('Market data error:', e);
         }
-
-        fetchData();
-        const interval = setInterval(fetchData, MARKET_REFRESH_MS);
-        return () => {
-            cancelled = true;
-            clearInterval(interval);
-        };
-    }, []);
+    }, MARKET_REFRESH_MS);
 
     return <MarketDataContext.Provider value={data}>{children}</MarketDataContext.Provider>;
 }

@@ -3,7 +3,7 @@
  * localStorage に既読URLを保存 (最大1000件保持)
  */
 
-const READ_STATUS_STORAGE_KEY = 'vantage-point-read-urls';
+export const READ_STATUS_STORAGE_KEY = 'vantage-point-read-urls';
 const MAX_READ_HISTORY = 1000;
 
 export function getReadUrls(): Set<string> {
@@ -11,7 +11,7 @@ export function getReadUrls(): Set<string> {
     try {
         const raw = localStorage.getItem(READ_STATUS_STORAGE_KEY);
         const list: unknown = raw ? JSON.parse(raw) : [];
-        return new Set(Array.isArray(list) ? (list as string[]) : []);
+        return new Set(Array.isArray(list) ? list.filter((u): u is string => typeof u === 'string') : []);
     } catch {
         return new Set();
     }

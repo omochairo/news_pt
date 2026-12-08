@@ -17,7 +17,7 @@ const fetchers = {
 };
 vi.mock('../lib/parser', () => fetchers);
 
-const item = (url: string): NewsItem => ({ title: url, url, source: 'Reuters', time: '' });
+const item = (url: string): NewsItem => ({ title: url, url, source: 'Reuters' });
 type Route = { GET: (req: Request) => Promise<Response> };
 
 async function loadRoute(): Promise<Route> {
@@ -79,6 +79,17 @@ describe('/api/news', () => {
         vi.setSystemTime(new Date('2026-10-01T00:18:00Z'));
         expect((await (await GET(req())).json()).cnn).toEqual([item('cnn-2')]);
         expect(getNewsEmptySince()).toEqual({});
+    });
+
+    it('0 件が 24 時間続いた媒体は、前回の記事を出すのをやめる', async () => {
+        vi.useFakeTimers({ now: new Date('2026-10-01T00:00:00Z'), toFake: ['Date'] });
+        const { GET } = await loadRoute();
+        await GET(req());
+        fetchers.fetchCNNNews.mockResolvedValue([]);
+        for (const [at, count] of [['2026-10-01T01:00:00Z', 1], ['2026-10-02T00:59:00Z', 1], ['2026-10-02T01:05:00Z', 0]] as const) {
+            vi.setSystemTime(new Date(at));
+            expect((await (await GET(req())).json()).cnn).toHaveLength(count);
+        }
     });
 
     it('?refresh=true の応答は CDN に置かない', async () => {

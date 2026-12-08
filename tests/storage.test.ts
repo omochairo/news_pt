@@ -16,7 +16,7 @@ import {
 import { MARKETS } from '../lib/world-markets';
 import type { NewsItem } from '../lib/parser';
 
-const item = (url: string, isoDate?: string): NewsItem => ({ title: `t-${url}`, url, source: 'Reuters', time: '10:00', isoDate });
+const item = (url: string, isoDate?: string): NewsItem => ({ title: `t-${url}`, url, source: 'Reuters', isoDate });
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
@@ -41,6 +41,20 @@ describe('bookmarks', () => {
         expect(isBookmarked('a')).toBe(true);
         expect(removeBookmark('a').map(b => b.url)).toEqual(['b']);
         expect(isBookmarked('a')).toBe(false);
+    });
+
+    it('形の壊れた要素だけを捨てる', () => {
+        localStorage.setItem('vantage-point-bookmarks', JSON.stringify([null, 'x', { url: 1 }, { url: 'a', title: 'A', source: 'CNN', savedAt: '' }]));
+        expect(getBookmarks().map(b => b.url)).toEqual(['a']);
+    });
+
+    it('保存できない間も続けて追加でき、保存できるようになったらまとめて残る', () => {
+        const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+        addBookmark({ url: 'a', title: 'A', source: 'CNN' });
+        expect(addBookmark({ url: 'b', title: 'B', source: 'CNN' }).map(b => b.url)).toEqual(['b', 'a']);
+        spy.mockRestore();
+        addBookmark({ url: 'c', title: 'C', source: 'CNN' });
+        expect(JSON.parse(localStorage.getItem('vantage-point-bookmarks')!).map((b: { url: string }) => b.url)).toEqual(['c', 'b', 'a']);
     });
 
     it('壊れた保存値は空として扱う', () => {
@@ -70,6 +84,36 @@ describe('history', () => {
         expect(history.at(-1)!.date).toBe('2026-10-01');
         expect(history.at(-1)!.items).toHaveLength(300);
         expect(history.at(-1)!.items[0].url).toBe('u309');
+    });
+
+    it('表示に使う項目だけを残し、壊れた日・記事は捨てる', () => {
+        localStorage.setItem('vantage-point-history', JSON.stringify([null, { date: '2026-09-30' }, { date: '2026-09-30', items: [null, { url: 1 }, { ...item('old'), time: '10:00' }] }]));
+        vi.useFakeTimers({ now: new Date('2026-10-01T03:00:00Z'), toFake: ['Date'] });
+        saveToDailyHistory([{ ...item('a'), paywall: true }]);
+        expect(JSON.parse(localStorage.getItem('vantage-point-history')!)).toEqual([
+            { date: '2026-09-30', items: [{ title: 't-old', url: 'old', source: 'Reuters' }] },
+            { date: '2026-10-01', items: [{ title: 't-a', url: 'a', source: 'Reuters' }] },
+        ]);
+    });
+
+    it('容量を超えたら古い日から削って保存し直す。当日だけでも入らなければあきらめる', () => {
+        const days = ['2026-09-28', '2026-09-29', '2026-09-30'].map(date => ({ date, items: [item(date)] }));
+        localStorage.setItem('vantage-point-history', JSON.stringify(days));
+        vi.useFakeTimers({ now: new Date('2026-10-01T03:00:00Z'), toFake: ['Date'] });
+        const original = Storage.prototype.setItem;
+        let maxDays = 2;
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+            if (JSON.parse(value).length > maxDays) throw new DOMException('full', 'QuotaExceededError');
+            original.call(this, key, value);
+        });
+        saveToDailyHistory([item('a')]);
+        expect(getDailyHistory().map(d => d.date)).toEqual(['2026-09-30', '2026-10-01']);
+
+        maxDays = 0;
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        saveToDailyHistory([item('b')]);
+        expect(error).toHaveBeenCalled();
+        expect(getDailyHistory().map(d => d.date)).toEqual(['2026-09-30', '2026-10-01']);
     });
 
     it('空の入力では書かず、保存に失敗してもエラーを外へ投げない', () => {

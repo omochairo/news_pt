@@ -1,6 +1,9 @@
 [build]
   command = "npm run build"
   publish = ".next"
+  # 画面に関わらない変更（文書・テスト・CI の設定・調査用スクリプト）だけなら、ビルドも本番デプロイもしない（1 回 15 クレジット。#47・#60）。
+  # 0 で終わるとビルドを取りやめる。前回のビルドが分からないとき（2 つの値が同じ）は必ずビルドする
+  ignore = "[ \"$CACHED_COMMIT_REF\" != \"$COMMIT_REF\" ] && git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ':(exclude)*.md' ':(exclude).github' ':(exclude)tests' ':(exclude)scripts' ':(exclude)test-gf.js' ':(exclude)vitest.config.mts' ':(exclude)eslint.config.mjs'"
 
 [[plugins]]
   package = "@netlify/plugin-nextjs"

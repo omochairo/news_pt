@@ -41,7 +41,8 @@ function formatTickerPrice(price: number, format: (typeof TICKER_SYMBOLS)[number
     }
 }
 
-const signed = (v: number) => (v >= 0 ? `+${v.toFixed(2)}` : v.toFixed(2));
+// 丸めて 0 になる値は ±0.00（「-0.00」にしない）
+const signed = (v: number) => (Number(v.toFixed(2)) === 0 ? '±0.00' : v > 0 ? `+${v.toFixed(2)}` : v.toFixed(2));
 
 /** world-markets の値をティッカーの形に直す。取れていない銘柄は '--' */
 export function toTickerData(quotes: Record<string, WorldQuote>): SymbolMarketData[] {

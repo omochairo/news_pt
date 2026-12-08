@@ -73,8 +73,8 @@ beforeEach(() => {
         },
         '/api/world-markets': () => ({ quotes: MARKETS.map(m => worldQuote(m.symbol)), updatedAt: NOW.toISOString() }),
         '/api/news': () => ({
-            nikkei: [{ title: '外為14時　円相場、軟調', url: 'https://n/1', source: 'Nikkei', time: '14:09', isoDate: '2026-10-01T05:09:00Z' }],
-            reuters: [{ title: '新製品を発表しました', url: 'https://r/1', source: 'Reuters', time: '13:00', isoDate: '2026-10-01T04:00:00Z' }],
+            nikkei: [{ title: '外為14時　円相場、軟調', url: 'https://n/1', source: 'Nikkei', isoDate: '2026-10-01T05:09:00Z' }],
+            reuters: [{ title: '新製品を発表しました', url: 'https://r/1', source: 'Reuters', isoDate: '2026-10-01T04:00:00Z' }],
             updatedAt: NOW.toISOString(),
         }),
     };

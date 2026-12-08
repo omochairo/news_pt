@@ -3,6 +3,7 @@ import { MARKETS } from '@/lib/world-markets';
 import { get24hLastFetch, getQuotes24h, getWorldLastFetch, getWorldQuotes } from '@/lib/world-markets-cache';
 import { NEWS_SOURCES, getNews, getNewsEmptySince } from '@/lib/news-cache';
 import { evaluateHealth } from '@/lib/health';
+import { getDeadFeeds } from '@/lib/parser';
 import { UNMONITORED_SOURCES, type NewsKey } from '@/lib/sources';
 
 /**
@@ -23,6 +24,7 @@ export async function GET() {
     const report = evaluateHealth({
         world, h24,
         news: news && { counts: monitored(counts), stale: news.cache === 'STALE-FALLBACK', emptySince: monitored(emptySince) },
+        deadFeeds: getDeadFeeds(),
     });
 
     return NextResponse.json(

@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React from 'react';
 import { NewsItem, NewsSource } from '@/lib/parser';
-import { NewsCategory, categorizeArticle } from '@/lib/categorizer';
-import { FeedData, collectBySources, compareByDateDesc, countByCategory } from '@/lib/feed';
+import { FeedData } from '@/lib/feed';
+import { useNewsFilter } from '@/lib/use-news-filter';
 import SourceToggle, { ALL_SOURCES } from './SourceToggle';
 import CategoryTabs from './CategoryTabs';
 import CompactNewsList from './CompactNewsList';
@@ -28,38 +28,7 @@ const PANEL_STYLES = {
 } as const;
 
 function FeedPanel({ label, initialSources, data, onBookmark, bookmarkedUrls, readUrls, onMarkRead }: FeedPanelProps) {
-    const [sources, setSources] = useState<Set<NewsSource>>(() => new Set(initialSources));
-    const [category, setCategory] = useState<NewsCategory>('all');
-    const [search, setSearch] = useState('');
-
-    const sourceItems = useMemo(() => collectBySources(data, sources), [data, sources]);
-    const categoryCounts = useMemo(() => countByCategory(sourceItems), [sourceItems]);
-
-    const items = useMemo(() => {
-        let filtered = sourceItems;
-        if (search) {
-            const query = search.toLowerCase();
-            filtered = filtered.filter(i => i.title.toLowerCase().includes(query));
-        }
-        if (category !== 'all') {
-            filtered = filtered.filter(i => categorizeArticle(i.title) === category);
-        }
-        return [...filtered].sort(compareByDateDesc);
-    }, [sourceItems, search, category]);
-
-    // 最後の1媒体は外せない
-    const handleSourceToggle = (source: NewsSource) => {
-        setSources(prev => {
-            const next = new Set(prev);
-            if (next.has(source)) {
-                if (next.size > 1) next.delete(source);
-            } else {
-                next.add(source);
-            }
-            return next;
-        });
-    };
-
+    const { search, setSearch, category, setCategory, sources, toggleSource, categoryCounts, items } = useNewsFilter(data, { initialSources });
     const style = PANEL_STYLES[label];
 
     return (
@@ -75,7 +44,7 @@ function FeedPanel({ label, initialSources, data, onBookmark, bookmarkedUrls, re
                     </span>
                 </div>
 
-                <SourceToggle activeSources={sources} onToggle={handleSourceToggle} />
+                <SourceToggle activeSources={sources} onToggle={toggleSource} />
 
                 <input
                     type="text"
