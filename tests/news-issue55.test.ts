@@ -24,11 +24,11 @@ describe('Issue #55: ニュース取得・解析', () => {
     });
 
     it('「有料道路」は有料記事にしない。「有料」の記事は従来どおり', () => {
-        const base = { source: 'CNN', url: 'https://x/', time: '' } as never;
+        const base = { source: 'CNN', url: 'https://x/' } as never;
         expect(checkPaywall({ ...(base as object), title: '有料道路の料金改定' } as never).isPaywall).toBe(false);
         expect(checkPaywall({ ...(base as object), title: '【有料】相場の読み方' } as never).isPaywall).toBe(true);
         // 日経の分岐でも同じ。/nkd/ の URL は記事パターンで有料にならない
-        const nikkei = { source: 'Nikkei', url: 'https://www.nikkei.com/nkd/x', time: '' };
+        const nikkei = { source: 'Nikkei', url: 'https://www.nikkei.com/nkd/x' };
         expect(checkPaywall({ ...nikkei, title: '有料道路の料金改定' } as never).isPaywall).toBe(false);
         expect(checkPaywall({ ...nikkei, title: '【有料】相場の読み方' } as never).isPaywall).toBe(true);
     });

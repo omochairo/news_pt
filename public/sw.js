@@ -1,4 +1,7 @@
-const CACHE_NAME = 'vantage-point-v2';
+const CACHE_NAME = 'vantage-point-v3';
+// ビルドごとに名前が変わるファイル。デプロイのたびに増え続けないよう、古いものから捨てる
+const BUILD_ASSET_PREFIX = '/_next/static/';
+const MAX_BUILD_ASSETS = 150;
 const STATIC_ASSETS = [
     '/',
     '/favicon.ico',
@@ -29,6 +32,20 @@ self.addEventListener('activate', (event) => {
     self.clients.claim();
 });
 
+// キャッシュしてよい静的ファイルか。API・画面遷移用のデータ（?_rsc=）・ほかのサイトのファイルは対象外
+function isStaticAsset(url) {
+    if (url.origin !== self.location.origin) return false;
+    return url.pathname.startsWith(BUILD_ASSET_PREFIX) || /^\/[^/]+\.(ico|png|svg|json)$/.test(url.pathname);
+}
+
+async function putAndTrim(request, response) {
+    const cache = await caches.open(CACHE_NAME);
+    await cache.put(request, response);
+    const builds = (await cache.keys()).filter((r) => new URL(r.url).pathname.startsWith(BUILD_ASSET_PREFIX));
+    // keys() は入れた順
+    await Promise.all(builds.slice(0, Math.max(0, builds.length - MAX_BUILD_ASSETS)).map((r) => cache.delete(r)));
+}
+
 // リクエストのフェッチ
 self.addEventListener('fetch', (event) => {
     if (event.request.method !== 'GET') return;
@@ -54,21 +71,16 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // それ以外の静的アセットは Stale-while-revalidate
+    // 静的ファイルは Stale-while-revalidate。それ以外はブラウザに任せる
+    if (!isStaticAsset(new URL(event.request.url))) return;
 
-    event.respondWith(
-        caches.match(event.request).then((cachedResponse) => {
-            const fetchPromise = fetch(event.request).then((networkResponse) => {
-                if (networkResponse && networkResponse.status === 200) {
-                    const cacheCopy = networkResponse.clone();
-                    caches.open(CACHE_NAME).then((cache) => cache.put(event.request, cacheCopy));
-                }
-                return networkResponse;
-            }).catch(() => cachedResponse);
-
-            return cachedResponse || fetchPromise;
-        })
+    const network = fetch(event.request);
+    // waitUntil は、キャッシュを返し終える前（ここ）で呼ぶ。後から呼ぶと InvalidStateError になる
+    event.waitUntil(
+        network.then((response) => (response.status === 200 ? putAndTrim(event.request, response.clone()) : undefined))
+            .catch((err) => console.warn('SW cache update failed:', err))
     );
+    event.respondWith(caches.match(event.request).then((cached) => cached || network));
 });
 
 // 変動通知（components/MoveAlerts.tsx）を押したら、開いているタブを前に出す。無ければ開く

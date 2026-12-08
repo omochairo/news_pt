@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { BookmarkedItem, removeBookmark } from '@/lib/bookmarks';
+import { useEscape } from '@/lib/use-escape';
 import { SOURCE_CONFIGS } from './SourceToggle';
 
 interface BookmarkListProps {
@@ -11,6 +12,7 @@ interface BookmarkListProps {
 }
 
 export default function BookmarkList({ bookmarks, onUpdate, onClose }: BookmarkListProps) {
+    useEscape(onClose);
     const handleRemove = (url: string) => {
         const updated = removeBookmark(url);
         onUpdate(updated);
@@ -18,7 +20,7 @@ export default function BookmarkList({ bookmarks, onUpdate, onClose }: BookmarkL
 
     return (
         <div className="bookmark-overlay" onClick={onClose}>
-            <div className="bookmark-panel glass-panel" onClick={e => e.stopPropagation()}>
+            <div className="bookmark-panel glass-panel" role="dialog" aria-modal="true" aria-label="ブックマーク一覧" onClick={e => e.stopPropagation()}>
                 {/* Header */}
                 <div className="px-6 py-4 border-b border-[var(--card-border)] flex items-center justify-between">
                     <h3 className="text-lg font-bold flex items-center gap-2">
@@ -27,6 +29,7 @@ export default function BookmarkList({ bookmarks, onUpdate, onClose }: BookmarkL
                     </h3>
                     <button
                         onClick={onClose}
+                        aria-label="閉じる"
                         className="p-2 rounded-lg hover:bg-[var(--card-border)] transition-colors text-[var(--text-secondary)] hover:text-white"
                     >
                         <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -72,6 +75,7 @@ export default function BookmarkList({ bookmarks, onUpdate, onClose }: BookmarkL
                                     onClick={() => handleRemove(bm.url)}
                                     className="bookmark-remove-btn"
                                     title="削除"
+                                    aria-label={`${bm.title} を削除`}
                                 >
                                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />

@@ -9,8 +9,7 @@ export interface NewsItem {
     title: string;
     url: string;
     source: NewsSource;
-    time: string;       // 表示用 (例: "14:25" または "07/22 14:25")
-    isoDate?: string;   // ソート用 ISO 8601 文字列
+    isoDate?: string;   // 配信日時（ISO 8601）。画面の時刻は lib/news-time.ts で表示のたびに作る
     paywall?: boolean;  // 記事ページで有料と確かめた（見出しから判定できない媒体用。lib/paywall.ts が使う）
 }
 
@@ -41,39 +40,12 @@ function isNoisyTitle(title: string): boolean {
 }
 
 /**
- * 日付オブジェクトから日本時間の表示用文字列とISO文字列を返す。
- * 日付が無い・読めない記事は取得時刻で埋めない（古い記事が「最新」として先頭に出るため）。
- * その場合 isoDate は undefined で、並べ替えでは末尾に回る。
+ * 配信日時を ISO 8601 にする。日付が無い・読めない記事は取得時刻で埋めない（古い記事が「最新」として先頭に出るため）。
+ * その場合は undefined で、並べ替えでは末尾に回る
  */
-export function parseDateInfo(pubDateStr?: string, now: Date = new Date()): { time: string; isoDate?: string } {
-    const dateObj = pubDateStr ? new Date(pubDateStr) : null;
-    if (!dateObj || isNaN(dateObj.getTime())) {
-        return { time: '' };
-    }
-
-    const isoDate = dateObj.toISOString();
-
-    // 今日と同じ日付なら HH:MM、違えば MM/DD HH:MM。
-    // サーバー (Netlify) は UTC で動くので、日付の判定も JST で行う（JST 0〜9時の記事が前日扱いになっていた）
-    const jstDate = (d: Date) => d.toLocaleDateString('ja-JP', {
-        timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', year: 'numeric',
-    });
-    const isToday = jstDate(dateObj) === jstDate(now);
-
-    const timeStr = dateObj.toLocaleTimeString('ja-JP', {
-        hour: '2-digit',
-        minute: '2-digit',
-        timeZone: 'Asia/Tokyo',
-    });
-
-    if (isToday) {
-        return { time: timeStr, isoDate };
-    } else {
-        const monthDay = dateObj.toLocaleDateString('ja-JP', {
-            timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric',
-        });
-        return { time: `${monthDay} ${timeStr}`, isoDate };
-    }
+export function toIsoDate(pubDateStr?: string): string | undefined {
+    const date = pubDateStr ? new Date(pubDateStr) : null;
+    return date && !isNaN(date.getTime()) ? date.toISOString() : undefined;
 }
 
 /** http(s) 以外のスキーム（javascript: など）のリンクを弾く */
@@ -127,15 +99,12 @@ export function parseRssXml(
 
         if (!title || !url || !isSafeHttpUrl(url) || isNoisyTitle(title)) return;
 
-        const { time, isoDate } = parseDateInfo(dateStr);
-
         if (!news.some(n => n.url === url || n.title === title)) {
             news.push({
                 title,
                 url,
                 source: defaultSource,
-                time,
-                isoDate,
+                isoDate: toIsoDate(dateStr),
             });
         }
     });
@@ -181,6 +150,22 @@ async function fetchFromWorRdf(rdfUrls: string[], source: NewsSource): Promise<N
     return fetchRssUrls(rdfUrls, source, 'WOR RDF');
 }
 
+// 直近の取得で、ドメインや URL そのものが無くなっていた RSS。同じ媒体の別の RSS が取れていると
+// 件数では気づけない（CoinDesk JAPAN の移転がそうだった）ので、/api/health で知らせる
+const deadFeeds = new Map<string, string>();
+
+export function getDeadFeeds(): { url: string; reason: string }[] {
+    return [...deadFeeds].map(([url, reason]) => ({ url, reason }));
+}
+
+/** 待っても直らない種類の失敗なら理由を返す（タイムアウトや 5xx は一時的なので含めない） */
+function permanentFailure(error: unknown): string | null {
+    const { code, response } = (error ?? {}) as { code?: string; response?: { status?: number } };
+    if (code === 'ENOTFOUND') return 'ドメインが見つからない';
+    if (response?.status === 404 || response?.status === 410) return `HTTP ${response.status}`;
+    return null;
+}
+
 /**
  * 複数の RSS URL を並列に取得し、URL の並び順を保ったまま重複を除いて結合する。
  * 直列だと 1 本 8 秒のタイムアウトが URL 数だけ積み上がり、関数の実行上限を超えうる。
@@ -204,8 +189,11 @@ async function fetchRssUrls(
         if (result.status === 'rejected') {
             const error = result.reason;
             console.error(`${label} fetch failed for ${urls[i]}:`, error instanceof Error ? error.message : error);
+            const reason = permanentFailure(error);
+            if (reason) deadFeeds.set(urls[i], reason);
             return;
         }
+        deadFeeds.delete(urls[i]);
         for (const item of parseRssXml(result.value.data, source, titleCleaner, categories)) {
             if (!allItems.some(n => n.url === item.url || n.title === item.title)) {
                 allItems.push(item);
@@ -282,12 +270,13 @@ export async function fetchMinkabuFXNews(): Promise<NewsItem[]> {
 }
 
 /**
- * 暗号資産 (Crypto / Web3) ニュース取得 (CoinPost & CoinDesk Japan RSS)
+ * 暗号資産 (Crypto / Web3) ニュース取得 (CoinPost & NADA NEWS RSS)
  */
 export async function fetchCryptoNews(): Promise<NewsItem[]> {
     const cryptoRssUrls = [
         'https://coinpost.jp/?feed=rss2',
-        'https://www.coindeskjapan.com/feed/',
+        // 旧 CoinDesk JAPAN。2026 年に改名・移転し、coindeskjapan.com は引けなくなった
+        'https://www.nadanews.com/feed/',
     ];
 
     const allItems = await fetchRssUrls(cryptoRssUrls, 'Crypto', 'Crypto RSS');
@@ -365,9 +354,14 @@ interface PageInfo {
 const pageInfoByUrl = new Map<string, PageInfo>();
 const PAGE_INFO_CACHE_MAX = 2000;
 
+/** 記事ページか。ログイン画面やエラーページが 200 で返ることがあるので、記事の構造化データの有無で見分ける */
+function isArticlePage(html: string): boolean {
+    return /"@type"\s*:\s*"NewsArticle"/.test(html);
+}
+
 /**
  * 記事ページを取り、inspect の結果で paywall と（無ければ）配信日時を補う。
- * 取れなかった記事はそのまま出し（有料の印なし）、次回の取得で確かめ直す
+ * 取れなかった・記事ページでなかった記事はそのまま出し（有料の印なし）、次回の取得で確かめ直す
  */
 async function enrichFromPage(items: NewsItem[], inspect: (html: string) => PageInfo): Promise<NewsItem[]> {
     const unknown = items.filter(item => !pageInfoByUrl.has(item.url));
@@ -378,7 +372,9 @@ async function enrichFromPage(items: NewsItem[], inspect: (html: string) => Page
     })));
     results.forEach((result, i) => {
         if (result.status === 'fulfilled') {
-            pageInfoByUrl.set(unknown[i].url, inspect(String(result.value.data)));
+            const html = String(result.value.data);
+            if (isArticlePage(html)) pageInfoByUrl.set(unknown[i].url, inspect(html));
+            else console.error(`not an article page: ${unknown[i].url}`);
         } else {
             const error = result.reason;
             console.error(`article page fetch failed for ${unknown[i].url}:`, error instanceof Error ? error.message : error);
@@ -392,7 +388,7 @@ async function enrichFromPage(items: NewsItem[], inspect: (html: string) => Page
         if (!info) return item;
         let next = item;
         if (info.paid) next = { ...next, paywall: true };
-        if (!next.isoDate && info.published) next = { ...next, ...parseDateInfo(info.published) };
+        if (!next.isoDate && info.published) next = { ...next, isoDate: toIsoDate(info.published) };
         return next;
     });
 }
@@ -420,7 +416,7 @@ export function parseDiamondList(html: string): NewsItem[] {
         const title = a.text().trim().replace(/\s+/g, ' ');
         if (isNoisyTitle(title) || items.some(n => n.url === url)) return;
         const paid = a.find('.after-icon-gold').length > 0;
-        items.push({ title, url, source: 'Diamond', time: '', ...(paid ? { paywall: true } : {}) });
+        items.push({ title, url, source: 'Diamond', ...(paid ? { paywall: true } : {}) });
     });
     return items;
 }
@@ -436,17 +432,24 @@ export async function fetchDiamondNews(now: Date = new Date()): Promise<NewsItem
             timeout: 8000,
             responseType: 'text',
         })));
-    const listed: NewsItem[] = [];
+    const lists: NewsItem[][] = [];
     results.forEach((result, i) => {
         if (result.status === 'rejected') {
             const error = result.reason;
             console.error(`Diamond list fetch failed for ${DIAMOND_THEMES[i]}:`, error instanceof Error ? error.message : error);
             return;
         }
-        for (const item of parseDiamondList(String(result.value.data))) {
-            if (!listed.some(n => n.url === item.url)) listed.push(item);
-        }
+        lists.push(parseDiamondList(String(result.value.data)));
     });
+    // どの一覧も新しい順なので、上から 1 件ずつ交互に取る。つなげて先頭 30 件にすると、
+    // 最初のテーマの数週間前の記事で枠が埋まり、後ろのテーマの新しい記事が入らない
+    const listed: NewsItem[] = [];
+    for (let row = 0; row < Math.max(0, ...lists.map(l => l.length)); row++) {
+        for (const list of lists) {
+            const item = list[row];
+            if (item && !listed.some(n => n.url === item.url)) listed.push(item);
+        }
+    }
 
     if (listed.length > 0) {
         const items = await enrichFromPage(listed.slice(0, 30), inspectDiamondPage);

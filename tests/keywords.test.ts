@@ -5,7 +5,7 @@ import { scoreImportance } from '../lib/importance';
 import { detectPrimaryMarket } from '../lib/related-news';
 import type { NewsItem } from '../lib/parser';
 
-const n = (title: string): NewsItem => ({ title, url: title, source: 'Nikkei', time: '' });
+const n = (title: string): NewsItem => ({ title, url: title, source: 'Nikkei' });
 
 describe('extractTrendKeywords', () => {
     it('重要語は 2 点、その他の語は 1 点で数え、2 点以上を多い順に返す', () => {
@@ -16,6 +16,11 @@ describe('extractTrendKeywords', () => {
         expect(keywords).toContainEqual({ word: 'トヨタ', count: 2 });
         expect(keywords).toContainEqual({ word: '自動車', count: 2 });
         expect(keywords.find(k => k.word === 'マイクロソフト')).toBeUndefined(); // 1 回だけ
+    });
+
+    it('7 文字以上の漢字の語を途中で切らない', () => {
+        const words = extractTrendKeywords([n('銀行監督委員会が声明'), n('銀行監督委員会の議長')]).map(k => k.word);
+        expect(words).toEqual(['銀行監督委員会']);
     });
 
     it('ストップワード・数字は数えず、件数を limit で切る', () => {

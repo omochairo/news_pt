@@ -70,16 +70,6 @@ export function scoreImportance(title: string): ImportanceLevel {
         }
     }
 
-    // HIGH判定（2つ以上のHIGHキーワードがあればHIGH）
-    let highCount = 0;
-    for (const kw of HIGH_KEYWORDS) {
-        if (includesKeyword(title, kw)) {
-            highCount++;
-        }
-    }
-    if (highCount >= 1) {
-        return 'high';
-    }
-
-    return 'normal';
+    // HIGH判定（1 つでも当たれば HIGH。実データで全体の 1 割弱に収まる）
+    return HIGH_KEYWORDS.some(kw => includesKeyword(title, kw)) ? 'high' : 'normal';
 }

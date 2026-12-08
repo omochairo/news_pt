@@ -22,7 +22,7 @@ describe('英字キーワードの語境界', () => {
     });
 
     it('AIG を優先語 AI として数えない', () => {
-        const kws = extractTrendKeywords([{ title: 'AIGが増益', url: 'a', source: 'Nikkei', time: '' }, { title: 'AIG決算', url: 'b', source: 'Nikkei', time: '' }]);
+        const kws = extractTrendKeywords([{ title: 'AIGが増益', url: 'a', source: 'Nikkei' }, { title: 'AIG決算', url: 'b', source: 'Nikkei' }]);
         expect(kws.map(k => k.word)).not.toContain('AI');
     });
 });

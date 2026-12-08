@@ -192,7 +192,9 @@ export function formatPrice(value: number, def: Pick<MarketDef, 'decimals' | 'su
 
 export function formatChange(value: number, decimals: number): string {
     const text = Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
-    return `${value > 0 ? '+' : value < 0 ? '-' : '±'}${text}`;
+    // 丸めて 0 になる値は ±（「-0.00」にしない）
+    const rounded = Number(value.toFixed(decimals));
+    return `${rounded > 0 ? '+' : rounded < 0 ? '-' : '±'}${text}`;
 }
 
 export interface Quote24h {

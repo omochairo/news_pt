@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { useRelatedQuote } from '@/lib/market-context';
+import type { SymbolMarketData } from '@/lib/market-data';
 
 interface SparklineProps {
     symbol: string; // world-markets の symbol（related-news.ts の detectPrimaryMarket の戻り値）
@@ -11,8 +12,11 @@ interface SparklineProps {
 export default function Sparkline({ symbol, compact = false }: SparklineProps) {
     const quote = useRelatedQuote(symbol);
     // 相場データが未取得・取得失敗のときは、古い値を見せるより出さない
-    if (!quote) return null;
+    return quote && <SparklineView quote={quote} compact={compact} />;
+}
 
+// 相場は 1 分ごとに届くので、値の変わった銘柄だけ描き直す（変わらない銘柄は同じ quote が渡る）
+const SparklineView = React.memo(function SparklineView({ quote, compact }: { quote: SymbolMarketData; compact: boolean }) {
     const { name, price, changePercent, direction, history } = quote;
     const isUp = direction === 'up';
     const isDown = direction === 'down';
@@ -62,4 +66,4 @@ export default function Sparkline({ symbol, compact = false }: SparklineProps) {
             )}
         </div>
     );
-}
+});

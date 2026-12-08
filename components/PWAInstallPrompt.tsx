@@ -49,7 +49,7 @@ export default function PWAInstallPrompt() {
     return (
         <button
             onClick={handleInstallClick}
-            className="header-action-btn bg-emerald-500/20 border-emerald-500/50 text-emerald-400 hover:bg-emerald-500/30 font-semibold flex items-center gap-1 text-xs px-2.5"
+            className="header-action-btn w-auto! whitespace-nowrap bg-emerald-500/20 border-emerald-500/50 text-emerald-400 hover:bg-emerald-500/30 font-semibold flex items-center gap-1 text-xs px-2.5"
             title="アプリをホーム画面にインストール"
         >
             <span>📱</span>

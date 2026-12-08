@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { checkPaywall } from '../lib/paywall';
 import type { NewsItem, NewsSource } from '../lib/parser';
 
-const news = (source: NewsSource, title: string, url = 'https://example.com/x'): NewsItem => ({ source, title, url, time: '' });
+const news = (source: NewsSource, title: string, url = 'https://example.com/x'): NewsItem => ({ source, title, url });
 
 describe('checkPaywall', () => {
     it('取得時に記事ページで有料と確かめた記事（paywall）は有料', () => {

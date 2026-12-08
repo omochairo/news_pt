@@ -5,7 +5,7 @@
 
 import { NewsSource } from './parser';
 
-const STORAGE_KEY = 'vantage-point-bookmarks';
+export const BOOKMARKS_STORAGE_KEY = 'vantage-point-bookmarks';
 
 export interface BookmarkedItem {
     url: string;
@@ -14,15 +14,24 @@ export interface BookmarkedItem {
     savedAt: string;
 }
 
+// 保存できなかった一覧。保存できない環境で続けて追加しても、直前の追加が消えないように持っておく
+let unsaved: BookmarkedItem[] | null = null;
+
+function isBookmarkedItem(value: unknown): value is BookmarkedItem {
+    const v = value as Partial<BookmarkedItem> | null;
+    return !!v && typeof v === 'object' && typeof v.url === 'string' && typeof v.title === 'string';
+}
+
 /**
- * 保存済みブックマークを全件取得
+ * 保存済みブックマークを全件取得（形の壊れた要素は捨てる）
  */
 export function getBookmarks(): BookmarkedItem[] {
     if (typeof window === 'undefined') return [];
+    if (unsaved) return unsaved;
     try {
-        const raw = localStorage.getItem(STORAGE_KEY);
+        const raw = localStorage.getItem(BOOKMARKS_STORAGE_KEY);
         const parsed: unknown = raw ? JSON.parse(raw) : [];
-        return Array.isArray(parsed) ? parsed : [];
+        return Array.isArray(parsed) ? parsed.filter(isBookmarkedItem) : [];
     } catch {
         return [];
     }
@@ -31,9 +40,10 @@ export function getBookmarks(): BookmarkedItem[] {
 // 容量超過・プライベートモード等で保存できなくても、開いている間の表示は続ける
 function save(items: BookmarkedItem[]) {
     try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+        localStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify(items));
+        unsaved = null;
     } catch {
-        // 保存失敗は無視
+        unsaved = items;
     }
 }
 

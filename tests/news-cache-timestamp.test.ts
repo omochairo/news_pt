@@ -17,7 +17,7 @@ const fetchers = {
 };
 vi.mock('../lib/parser', () => fetchers);
 
-const item: NewsItem = { title: 'x', url: 'https://x/', source: 'Reuters', time: '' };
+const item: NewsItem = { title: 'x', url: 'https://x/', source: 'Reuters' };
 
 beforeEach(() => {
     vi.useFakeTimers();

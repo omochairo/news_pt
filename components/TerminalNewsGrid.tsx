@@ -3,11 +3,123 @@
 import React from 'react';
 import { NewsItem } from '@/lib/parser';
 import { SOURCE_BY_NAME } from '@/lib/sources';
-import { scoreImportance } from '@/lib/importance';
-import { categorizeArticle, getCategoryConfig } from '@/lib/categorizer';
-import { detectPrimaryMarket } from '@/lib/related-news';
-import { checkPaywall } from '@/lib/paywall';
+import { getCategoryConfig } from '@/lib/categorizer';
+import { getArticleMeta } from '@/lib/article-meta';
+import { formatNewsTime } from '@/lib/news-time';
 import Sparkline from './Sparkline';
+
+interface TerminalRowProps {
+    item: NewsItem;
+    time: string;
+    isBookmarked: boolean;
+    isRead: boolean;
+    onBookmark?: (item: NewsItem) => void;
+    onMarkRead?: (url: string) => void;
+}
+
+// 1 件を既読・ブックマークにしたとき、ほかの行を描き直さない（onBookmark / onMarkRead は固定の関数を渡す）
+const TerminalRow = React.memo(function TerminalRow({ item, time, isBookmarked, isRead, onBookmark, onMarkRead }: TerminalRowProps) {
+    const { category, importance, paywall, market } = getArticleMeta(item);
+    const catConfig = getCategoryConfig(category);
+    const isBreaking = importance === 'breaking';
+    const isHigh = importance === 'high';
+
+    return (
+        <tr
+            className={`hover:bg-[#1e293b]/50 transition-colors group ${
+                isRead ? 'opacity-50 bg-black/40' :
+                isBreaking ? 'bg-red-950/20' : isHigh ? 'bg-amber-950/10' : ''
+            }`}
+        >
+            {/* TIME */}
+            <td className="py-2 px-3 text-gray-400 whitespace-nowrap text-[11px]">
+                {time || '--:--'}
+            </td>
+
+            {/* SOURCE */}
+            <td className="py-2 px-3 whitespace-nowrap font-bold">
+                <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] ${SOURCE_BY_NAME[item.source]?.badge ?? ''}`}
+                >
+                    {item.source}
+                </span>
+            </td>
+
+            {/* CAT */}
+            <td className="py-2 px-3 text-gray-400 whitespace-nowrap text-[11px] hidden md:table-cell">
+                {category === 'all' ? '—' : `${catConfig.icon} ${catConfig.labelEn}`}
+            </td>
+
+            {/* HEADLINE */}
+            <td className="py-2 px-3">
+                <div className="flex items-center gap-2">
+                    {isBreaking && (
+                        <span className="px-1.5 py-0.2 bg-red-600 text-white font-bold text-[9px] rounded animate-pulse">
+                            BREAKING
+                        </span>
+                    )}
+                    {isHigh && (
+                        <span className="px-1.5 py-0.2 bg-amber-600 text-white font-bold text-[9px] rounded">
+                            HIGH
+                        </span>
+                    )}
+                    {paywall.isPaywall && (
+                        <span className="px-1.5 py-0.2 bg-amber-900/80 text-amber-300 border border-amber-600/50 font-bold text-[9px] rounded">
+                            🔒 有料
+                        </span>
+                    )}
+                    {isRead && (
+                        <span className="text-[9px] text-emerald-400 font-mono">
+                            [既読]
+                        </span>
+                    )}
+                    <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => onMarkRead?.(item.url)}
+                        className={`transition-colors font-sans text-xs line-clamp-2 md:line-clamp-1 ${
+                            isRead ? 'text-gray-500 group-hover:text-[#00ff66]' : 'text-gray-200 group-hover:text-[#00ff66]'
+                        }`}
+                    >
+                        {item.title}
+                    </a>
+                </div>
+            </td>
+
+            {/* MARKET IMPACT (Sparkline) */}
+            <td className="py-2 px-3 whitespace-nowrap hidden md:table-cell">
+                {market ? (
+                    <Sparkline symbol={market} compact />
+                ) : (
+                    <span className="text-gray-600 text-[10px]">—</span>
+                )}
+            </td>
+
+            {/* ACTION */}
+            <td className="py-2 px-3 text-center whitespace-nowrap">
+                {onBookmark && (
+                    <button
+                        onClick={() => onBookmark(item)}
+                        className="text-gray-400 hover:text-yellow-400 transition-colors text-sm px-1.5"
+                        title={isBookmarked ? 'ブックマーク解除' : 'ブックマーク'}
+                    >
+                        {isBookmarked ? '★' : '☆'}
+                    </button>
+                )}
+                <a
+                    href={item.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => onMarkRead?.(item.url)}
+                    className="text-gray-500 hover:text-[#00ff66] transition-colors text-xs ml-1"
+                >
+                    ↗
+                </a>
+            </td>
+        </tr>
+    );
+});
 
 interface TerminalNewsGridProps {
     items: NewsItem[];
@@ -50,118 +162,17 @@ export default function TerminalNewsGrid({ items, onBookmark, bookmarkedUrls, re
                             </td>
                         </tr>
                     ) : (
-                        items.map((item, idx) => {
-                            const importance = scoreImportance(item.title);
-                            const category = categorizeArticle(item.title);
-                            const catConfig = getCategoryConfig(category);
-                            const marketSymbol = detectPrimaryMarket(item.title);
-                            const isBm = bookmarkedUrls?.has(item.url);
-                            const isRead = readUrls?.has(item.url);
-
-                            const isBreaking = importance === 'breaking';
-                            const isHigh = importance === 'high';
-
-                            return (
-                                <tr
-                                    key={`${item.url}-${idx}`}
-                                    className={`hover:bg-[#1e293b]/50 transition-colors group ${
-                                        isRead ? 'opacity-50 bg-black/40' :
-                                        isBreaking ? 'bg-red-950/20' : isHigh ? 'bg-amber-950/10' : ''
-                                    }`}
-                                >
-                                    {/* TIME */}
-                                    <td className="py-2 px-3 text-gray-400 whitespace-nowrap text-[11px]">
-                                        {item.time || '--:--'}
-                                    </td>
-
-                                    {/* SOURCE */}
-                                    <td className="py-2 px-3 whitespace-nowrap font-bold">
-                                        <span
-                                            className={`px-1.5 py-0.5 rounded text-[10px] ${SOURCE_BY_NAME[item.source]?.badge ?? ''}`}
-                                        >
-                                            {item.source}
-                                        </span>
-                                    </td>
-
-                                    {/* CAT */}
-                                    <td className="py-2 px-3 text-gray-400 whitespace-nowrap text-[11px] hidden md:table-cell">
-                                        {category === 'all' ? '—' : `${catConfig.icon} ${catConfig.labelEn}`}
-                                    </td>
-
-                                    {/* HEADLINE */}
-                                    <td className="py-2 px-3">
-                                        <div className="flex items-center gap-2">
-                                            {isBreaking && (
-                                                <span className="px-1.5 py-0.2 bg-red-600 text-white font-bold text-[9px] rounded animate-pulse">
-                                                    BREAKING
-                                                </span>
-                                            )}
-                                            {isHigh && (
-                                                <span className="px-1.5 py-0.2 bg-amber-600 text-white font-bold text-[9px] rounded">
-                                                    HIGH
-                                                </span>
-                                            )}
-                                            {(() => {
-                                                const pw = checkPaywall(item);
-                                                if (!pw.isPaywall) return null;
-                                                return (
-                                                    <span className="px-1.5 py-0.2 bg-amber-900/80 text-amber-300 border border-amber-600/50 font-bold text-[9px] rounded">
-                                                        🔒 有料
-                                                    </span>
-                                                );
-                                            })()}
-                                            {isRead && (
-                                                <span className="text-[9px] text-emerald-400 font-mono">
-                                                    [既読]
-                                                </span>
-                                            )}
-                                            <a
-                                                href={item.url}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                onClick={() => onMarkRead?.(item.url)}
-                                                className={`transition-colors font-sans text-xs line-clamp-2 md:line-clamp-1 ${
-                                                    isRead ? 'text-gray-500 group-hover:text-[#00ff66]' : 'text-gray-200 group-hover:text-[#00ff66]'
-                                                }`}
-                                            >
-                                                {item.title}
-                                            </a>
-                                        </div>
-                                    </td>
-
-                                    {/* MARKET IMPACT (Sparkline) */}
-                                    <td className="py-2 px-3 whitespace-nowrap hidden md:table-cell">
-                                        {marketSymbol ? (
-                                            <Sparkline symbol={marketSymbol} compact />
-                                        ) : (
-                                            <span className="text-gray-600 text-[10px]">—</span>
-                                        )}
-                                    </td>
-
-                                    {/* ACTION */}
-                                    <td className="py-2 px-3 text-center whitespace-nowrap">
-                                        {onBookmark && (
-                                            <button
-                                                onClick={() => onBookmark(item)}
-                                                className="text-gray-400 hover:text-yellow-400 transition-colors text-sm px-1.5"
-                                                title={isBm ? 'ブックマーク解除' : 'ブックマーク'}
-                                            >
-                                                {isBm ? '★' : '☆'}
-                                            </button>
-                                        )}
-                                        <a
-                                            href={item.url}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            onClick={() => onMarkRead?.(item.url)}
-                                            className="text-gray-500 hover:text-[#00ff66] transition-colors text-xs ml-1"
-                                        >
-                                            ↗
-                                        </a>
-                                    </td>
-                                </tr>
-                            );
-                        })
+                        items.map(item => (
+                            <TerminalRow
+                                key={`${item.source}-${item.url}`}
+                                item={item}
+                                time={formatNewsTime(item.isoDate)}
+                                isBookmarked={bookmarkedUrls?.has(item.url) ?? false}
+                                isRead={readUrls?.has(item.url) ?? false}
+                                onBookmark={onBookmark}
+                                onMarkRead={onMarkRead}
+                            />
+                        ))
                     )}
                 </tbody>
             </table>

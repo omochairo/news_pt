@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { MARKETS, MarketRegion, REGIONS, WorldQuote, getMarketStatus } from '@/lib/world-markets';
 import { usePolling } from '@/lib/use-polling';
-import { readFavorites, saveFavorites, toggleFavorite } from '@/lib/favorites';
+import { FAVORITES_STORAGE_KEY, readFavorites, saveFavorites, toggleFavorite } from '@/lib/favorites';
 import MarketTile from './MarketTile';
 import Markets24hView from './Markets24hView';
 import MarketDetailDialog from './MarketDetailDialog';
@@ -53,10 +53,17 @@ export default function WorldMarketsBoard() {
     const [favorites, setFavorites] = useState<string[]>([]);
     const [detailSymbol, setDetailSymbol] = useState<string | null>(null);
 
-    // サーバー描画と食い違わないよう、保存値はマウント後に読む
+    // サーバー描画と食い違わないよう、保存値はマウント後に読む。お気に入りは別のタブでの変更にも追従する
     useEffect(() => {
-        setLayout(readLayout());
-        setFavorites(readFavorites());
+        const sync = () => setFavorites(readFavorites());
+        const onStorage = (e: StorageEvent) => { if (e.key === FAVORITES_STORAGE_KEY || e.key === null) sync(); };
+        const restore = () => {
+            setLayout(readLayout());
+            sync();
+        };
+        restore();
+        window.addEventListener('storage', onStorage);
+        return () => window.removeEventListener('storage', onStorage);
     }, []);
 
     const onToggleFavorite = useCallback((symbol: string) => {

@@ -1,23 +1,42 @@
 import { describe, expect, it } from 'vitest';
-import { collectBySources, compareByDateDesc, countByCategory } from '../lib/feed';
-import { parseDateInfo } from '../lib/parser';
+import { collectBySources, compareByDateDesc, countByCategory, filterItems } from '../lib/feed';
+import { formatNewsTime } from '../lib/news-time';
+import { toIsoDate } from '../lib/parser';
 import type { NewsItem } from '../lib/parser';
 
 const item = (title: string, isoDate?: string, source: NewsItem['source'] = 'Nikkei'): NewsItem => ({
-    title, url: `https://example.com/${encodeURIComponent(title)}`, source, time: '', isoDate,
+    title, url: `https://example.com/${encodeURIComponent(title)}`, source, isoDate,
 });
 
-describe('parseDateInfo', () => {
-    const now = new Date('2026-09-28T03:00:00Z'); // JST 12:00
-
-    it('読めない日付は取得時刻で埋めない', () => {
-        expect(parseDateInfo(undefined, now)).toEqual({ time: '' });
-        expect(parseDateInfo('not a date', now)).toEqual({ time: '' });
+describe('配信日時', () => {
+    it('toIsoDate: 読めない日付は取得時刻で埋めない', () => {
+        expect(toIsoDate(undefined)).toBeUndefined();
+        expect(toIsoDate('not a date')).toBeUndefined();
+        expect(toIsoDate('Mon, 28 Sep 2026 10:30:00 +0900')).toBe('2026-09-28T01:30:00.000Z');
     });
 
-    it('JST の当日は HH:MM、別の日は月日つき', () => {
-        expect(parseDateInfo('2026-09-28T01:30:00Z', now)).toEqual({ time: '10:30', isoDate: '2026-09-28T01:30:00.000Z' });
-        expect(parseDateInfo('2026-09-27T01:30:00Z', now).time).toBe('9/27 10:30');
+    it('formatNewsTime: JST の当日は HH:MM、別の日は月日つき、分からなければ空', () => {
+        const now = new Date('2026-09-28T03:00:00Z'); // JST 12:00
+        expect(formatNewsTime('2026-09-28T01:30:00Z', now)).toBe('10:30');
+        expect(formatNewsTime('2026-09-27T01:30:00Z', now)).toBe('9/27 10:30');
+        // UTC では前日でも、JST で同じ日なら当日
+        expect(formatNewsTime('2026-09-27T15:05:00Z', now)).toBe('00:05');
+        // 開いたまま日付が変わったら、同じ記事に月日が付く
+        expect(formatNewsTime('2026-09-28T01:30:00Z', new Date('2026-09-28T15:00:00Z'))).toBe('9/28 10:30');
+        expect(formatNewsTime(undefined, now)).toBe('');
+        expect(formatNewsTime('x', now)).toBe('');
+    });
+});
+
+describe('filterItems', () => {
+    it('検索（大文字小文字を問わない）・カテゴリ・既読で絞り、元の配列は変えない', () => {
+        const items = [item('Bitcoinが反発'), item('円安が進行'), item('週末の天気')];
+        const base = { search: '', category: 'all' as const, hiddenUrls: null };
+        expect(filterItems(items, { ...base, search: 'bitcoin' })).toEqual([items[0]]);
+        expect(filterItems(items, { ...base, category: 'fx' })).toEqual([items[1]]);
+        expect(filterItems(items, { ...base, hiddenUrls: new Set([items[0].url]) })).toEqual([items[1], items[2]]);
+        expect(filterItems(items, base)).toEqual(items);
+        expect(items).toHaveLength(3);
     });
 });
 

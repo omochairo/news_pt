@@ -3,10 +3,10 @@
 import React from 'react';
 import { NewsItem, NewsSource } from '@/lib/parser';
 import { SOURCES } from '@/lib/sources';
-import { scoreImportance, IMPORTANCE_CONFIGS } from '@/lib/importance';
-import { categorizeArticle, getCategoryConfig } from '@/lib/categorizer';
-import { detectPrimaryMarket } from '@/lib/related-news';
-import { checkPaywall } from '@/lib/paywall';
+import { IMPORTANCE_CONFIGS } from '@/lib/importance';
+import { getCategoryConfig } from '@/lib/categorizer';
+import { getArticleMeta } from '@/lib/article-meta';
+import { formatNewsTime } from '@/lib/news-time';
 import Sparkline from './Sparkline';
 
 const SOURCE_COLORS = Object.fromEntries(SOURCES.map(s => [s.source, s.color])) as Record<NewsSource, string>;
@@ -21,9 +21,8 @@ interface TopStoryProps {
 
 export default function TopStory({ item, onBookmark, isBookmarked, isRead, onMarkRead }: TopStoryProps) {
     const accentColor = SOURCE_COLORS[item.source];
-    const importance = scoreImportance(item.title);
+    const { category, importance, paywall, market } = getArticleMeta(item);
     const importanceConfig = IMPORTANCE_CONFIGS[importance];
-    const category = categorizeArticle(item.title);
     const categoryConfig = getCategoryConfig(category);
 
     return (
@@ -78,15 +77,11 @@ export default function TopStory({ item, onBookmark, isBookmarked, isRead, onMar
                     )}
 
                     {/* Paywall badge */}
-                    {(() => {
-                        const pw = checkPaywall(item);
-                        if (!pw.isPaywall) return null;
-                        return (
-                            <span className="text-[10px] font-bold px-2.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                                {pw.label}
-                            </span>
-                        );
-                    })()}
+                    {paywall.isPaywall && (
+                        <span className="text-[10px] font-bold px-2.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                            {paywall.label}
+                        </span>
+                    )}
 
                     {isRead && (
                         <span className="text-[10px] font-mono text-emerald-400 bg-emerald-950/50 px-2 py-0.5 rounded border border-emerald-800/40">
@@ -95,15 +90,11 @@ export default function TopStory({ item, onBookmark, isBookmarked, isRead, onMar
                     )}
 
                     {/* Sparkline */}
-                    {(() => {
-                        const symbolData = detectPrimaryMarket(item.title);
-                        if (!symbolData) return null;
-                        return <Sparkline symbol={symbolData} />;
-                    })()}
+                    {market && <Sparkline symbol={market} />}
 
                     {/* Time */}
                     <span className="ml-auto text-xs text-[var(--text-secondary)] font-mono">
-                        {item.time || '--:--'}
+                        {formatNewsTime(item.isoDate) || '--:--'}
                     </span>
                 </div>
 

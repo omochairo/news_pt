@@ -1,12 +1,11 @@
 'use client';
 
-import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { NewsItem, NewsSource } from '@/lib/parser';
-import { NewsCategory, categorizeArticle } from '@/lib/categorizer';
-import { addBookmark, removeBookmark, getBookmarks, isBookmarked as checkBookmarked, BookmarkedItem } from '@/lib/bookmarks';
+import { NewsItem } from '@/lib/parser';
+import { BOOKMARKS_STORAGE_KEY, addBookmark, removeBookmark, getBookmarks, isBookmarked as checkBookmarked, BookmarkedItem } from '@/lib/bookmarks';
 import { extractTrendKeywords, TrendKeyword } from '@/lib/keywords';
-import { getReadUrls, markAsRead } from '@/lib/read-status';
+import { READ_STATUS_STORAGE_KEY, getReadUrls, markAsRead } from '@/lib/read-status';
 import MarketTicker from '@/components/MarketTicker';
 import { MarketDataProvider } from '@/lib/market-context';
 import CategoryTabs from '@/components/CategoryTabs';
@@ -19,78 +18,78 @@ import SourceToggle, { ALL_SOURCES } from '@/components/SourceToggle';
 import HistoryList from '@/components/HistoryList';
 import EconomicCalendar from '@/components/EconomicCalendar';
 import PWAInstallPrompt from '@/components/PWAInstallPrompt';
-import { saveToDailyHistory, getDailyHistory, DailyHistory } from '@/lib/history';
-import { FeedData, collectBySources, compareByDateDesc } from '@/lib/feed';
+import { getDailyHistory, DailyHistory } from '@/lib/history';
 import { SOURCES } from '@/lib/sources';
-import { checkPaywall } from '@/lib/paywall';
-
-type NewsData = FeedData & { updatedAt: string };
+import { useNewsFeed } from '@/lib/use-news-feed';
+import { useNewsFilter, withoutPaywall } from '@/lib/use-news-filter';
 
 type ViewMode = 'modern' | 'terminal' | 'split';
 const VIEWMODE_STORAGE_KEY = 'vantage-point-viewmode';
 const UNREAD_ONLY_STORAGE_KEY = 'vantage-point-unread-only';
 const HIDE_PAYWALL_STORAGE_KEY = 'vantage-point-hide-paywall';
-const NEWS_REFRESH_MS = 5 * 60 * 1000;
-// タブ・アプリに戻ってきたとき、これより古ければ取り直す
-const STALE_ON_RETURN_MS = 60 * 1000;
+
+function savePreference(key: string, value: string) {
+    try {
+        localStorage.setItem(key, value);
+    } catch {
+        // 保存できなくても表示の切り替えは効かせる
+    }
+}
 
 export default function Home() {
-    const [data, setData] = useState<NewsData | null>(null);
-    const [loading, setLoading] = useState(true);
-    const [lastUpdated, setLastUpdated] = useState<string>('');
-    const [searchQuery, setSearchQuery] = useState('');
-    const [activeCategory, setActiveCategory] = useState<NewsCategory>('all');
+    const { data, loading, reload } = useNewsFeed();
     const [bookmarks, setBookmarks] = useState<BookmarkedItem[]>([]);
     const [readUrls, setReadUrls] = useState<Set<string>>(new Set());
     const [showBookmarks, setShowBookmarks] = useState(false);
-    const [showHistory, setShowHistory] = useState(false);
     const [showCalendar, setShowCalendar] = useState(false);
-    const [historyData, setHistoryData] = useState<DailyHistory[]>([]);
-    const [activeSources, setActiveSources] = useState<Set<NewsSource>>(new Set(ALL_SOURCES));
+    // アーカイブを開いている間だけ持つ（数 MB になりうるので、開くまで読まない）
+    const [historyData, setHistoryData] = useState<DailyHistory[] | null>(null);
     const [viewMode, setViewMode] = useState<ViewMode>('modern');
     const [unreadOnly, setUnreadOnly] = useState(false);
     const [hidePaywall, setHidePaywall] = useState(false);
     const [showScrollTop, setShowScrollTop] = useState(false);
-    const lastFetchRef = useRef(0);
 
+    // サーバー描画と食い違わないよう、保存値はマウント後に読む。ブックマークと既読は別のタブでの変更にも追従する
     useEffect(() => {
-        setBookmarks(getBookmarks());
-        setHistoryData(getDailyHistory());
-        setReadUrls(getReadUrls());
-
-        // ローカルストレージから表示モードを復元
-        try {
-            const savedViewMode = localStorage.getItem(VIEWMODE_STORAGE_KEY);
-            if (savedViewMode === 'terminal' || savedViewMode === 'modern' || savedViewMode === 'split') {
-                setViewMode(savedViewMode);
+        const syncBookmarks = () => setBookmarks(getBookmarks());
+        const syncRead = () => setReadUrls(getReadUrls());
+        // key が null なのは、別のタブで保存値がまとめて消されたとき
+        const onStorage = (e: StorageEvent) => {
+            if (e.key === BOOKMARKS_STORAGE_KEY || e.key === null) syncBookmarks();
+            if (e.key === READ_STATUS_STORAGE_KEY || e.key === null) syncRead();
+        };
+        const restore = () => {
+            syncBookmarks();
+            syncRead();
+            try {
+                const savedViewMode = localStorage.getItem(VIEWMODE_STORAGE_KEY);
+                if (savedViewMode === 'terminal' || savedViewMode === 'modern' || savedViewMode === 'split') {
+                    setViewMode(savedViewMode);
+                }
+                setUnreadOnly(localStorage.getItem(UNREAD_ONLY_STORAGE_KEY) === '1');
+                setHidePaywall(localStorage.getItem(HIDE_PAYWALL_STORAGE_KEY) === '1');
+            } catch {
+                // localStorage が使えない環境では既定値のまま
             }
-            setUnreadOnly(localStorage.getItem(UNREAD_ONLY_STORAGE_KEY) === '1');
-            setHidePaywall(localStorage.getItem(HIDE_PAYWALL_STORAGE_KEY) === '1');
-        } catch {
-            // localStorage が使えない環境では既定値のまま
-        }
+        };
+        restore();
+        window.addEventListener('storage', onStorage);
+        return () => window.removeEventListener('storage', onStorage);
     }, []);
 
     const toggleUnreadOnly = () => {
-        setUnreadOnly(prev => {
-            try {
-                localStorage.setItem(UNREAD_ONLY_STORAGE_KEY, prev ? '0' : '1');
-            } catch {
-                // 保存できなくても表示の切り替えは効かせる
-            }
-            return !prev;
-        });
+        savePreference(UNREAD_ONLY_STORAGE_KEY, unreadOnly ? '0' : '1');
+        setUnreadOnly(!unreadOnly);
     };
 
     const toggleHidePaywall = () => {
-        setHidePaywall(prev => {
-            try {
-                localStorage.setItem(HIDE_PAYWALL_STORAGE_KEY, prev ? '0' : '1');
-            } catch {
-                // 保存できなくても表示の切り替えは効かせる
-            }
-            return !prev;
-        });
+        savePreference(HIDE_PAYWALL_STORAGE_KEY, hidePaywall ? '0' : '1');
+        setHidePaywall(!hidePaywall);
+    };
+
+    const changeViewMode = (mode: ViewMode) => {
+        savePreference(VIEWMODE_STORAGE_KEY, mode);
+        setViewMode(mode);
     };
 
     // 下にスクロールしたら「先頭へ戻る」ボタンを出す
@@ -100,153 +99,37 @@ export default function Home() {
         return () => window.removeEventListener('scroll', onScroll);
     }, []);
 
-    const changeViewMode = (mode: ViewMode) => {
-        setViewMode(mode);
-        try {
-            localStorage.setItem(VIEWMODE_STORAGE_KEY, mode);
-        } catch {
-            // 保存できなくても表示の切り替えは効かせる
-        }
-    };
-
+    // 一覧の各行（React.memo）に渡すので、関数は作り直さない
+    const handleMarkRead = useCallback((url: string) => setReadUrls(markAsRead(url)), []);
+    const handleBookmark = useCallback((item: NewsItem) => {
+        setBookmarks(checkBookmarked(item.url)
+            ? removeBookmark(item.url)
+            : addBookmark({ url: item.url, title: item.title, source: item.source }));
+    }, []);
     const bookmarkedUrls = useMemo(() => new Set(bookmarks.map(b => b.url)), [bookmarks]);
 
-    const handleMarkRead = (url: string) => {
-        setReadUrls(markAsRead(url));
-    };
+    const shownData = useMemo(() => (data && hidePaywall ? withoutPaywall(data) : data), [data, hidePaywall]);
+    const {
+        search: searchQuery, setSearch: setSearchQuery,
+        category: activeCategory, setCategory: setActiveCategory,
+        sources: activeSources, toggleSource: handleSourceToggle,
+        categoryCounts, items: timelineItems,
+    } = useNewsFilter(shownData, { initialSources: ALL_SOURCES, hiddenUrls: unreadOnly ? readUrls : null });
 
-    // refresh は更新ボタンから。ブラウザと CDN のキャッシュ（5 分）を通さず、サーバーに取り直させる
-    const fetchNews = async (refresh = false) => {
-        lastFetchRef.current = Date.now();
-        setLoading(true);
-        try {
-            const res = refresh ? await fetch('/api/news?refresh=true', { cache: 'no-store' }) : await fetch('/api/news');
-            if (!res.ok) throw new Error('Failed to fetch');
-            const json: NewsData = await res.json();
-            setData(json);
-            // 受け取った時刻ではなく、サーバーが取得した時刻（キャッシュが返っても「今」に見えないように）
-            setLastUpdated(new Date(json.updatedAt).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo' }));
-            
-            // 取得した全記事をローカル履歴に保存
-            const allFetched = SOURCES.flatMap(s => json[s.key] || []);
-            saveToDailyHistory(allFetched);
-            setHistoryData(getDailyHistory());
-        } catch (error) {
-            console.error('Error fetching news:', error);
-        } finally {
-            setLoading(false);
-        }
-    };
+    const trendKeywords: TrendKeyword[] = useMemo(
+        () => extractTrendKeywords(shownData ? SOURCES.flatMap(s => shownData[s.key] || []) : [], 10),
+        [shownData],
+    );
 
-    useEffect(() => {
-        fetchNews();
-        // 5分ごとに更新。裏に回っている間は取りに行かず、戻ってきたときに古ければ取り直す
-        // （スマホでアプリに戻ったとき、次の定期更新まで古い記事が出続けていた）
-        const interval = setInterval(() => {
-            if (document.visibilityState === 'visible') fetchNews();
-        }, NEWS_REFRESH_MS);
-        const onVisible = () => {
-            if (document.visibilityState === 'visible' && Date.now() - lastFetchRef.current > STALE_ON_RETURN_MS) {
-                fetchNews();
-            }
-        };
-        document.addEventListener('visibilitychange', onVisible);
-        return () => {
-            clearInterval(interval);
-            document.removeEventListener('visibilitychange', onVisible);
-        };
-    }, []);
-
-    // ソーストグル
-    const handleSourceToggle = (source: NewsSource) => {
-        setActiveSources(prev => {
-            const next = new Set(prev);
-            if (next.has(source)) {
-                if (next.size > 1) next.delete(source);
-            } else {
-                next.add(source);
-            }
-            return next;
-        });
-    };
-
-    // フィルタリング（検索 + カテゴリ）
-    const filterItems = useCallback((items: NewsItem[]) => {
-        let filtered = items;
-        if (searchQuery) {
-            const lowerQuery = searchQuery.toLowerCase();
-            filtered = filtered.filter(item => item.title.toLowerCase().includes(lowerQuery));
-        }
-        if (activeCategory !== 'all') {
-            filtered = filtered.filter(item => categorizeArticle(item.title) === activeCategory);
-        }
-        if (unreadOnly) {
-            filtered = filtered.filter(item => !readUrls.has(item.url));
-        }
-        return filtered;
-    }, [searchQuery, activeCategory, unreadOnly, readUrls]);
-
-    // 有料記事を隠す設定のときは、どの表示モードにも出さない（件数・トレンド語も含めて）
-    const shownData = useMemo(() => {
-        if (!data || !hidePaywall) return data;
-        const free: NewsData = { ...data };
-        for (const { key } of SOURCES) free[key] = data[key]?.filter(item => !checkPaywall(item).isPaywall);
-        return free;
-    }, [data, hidePaywall]);
-
-    // 全ソースを統合して時間順にソート（タイムライン）
-    const timelineItems = useMemo(() => {
-        const filtered = filterItems(collectBySources(shownData, activeSources));
-
-        return filtered.sort(compareByDateDesc);
-    }, [shownData, activeSources, filterItems]);
-
-    // 全アイテム一覧（トレンド抽出用）
-    const allRawItems = useMemo(() => {
-        if (!shownData) return [];
-        return SOURCES.flatMap(s => shownData[s.key] || []);
-    }, [shownData]);
-
-    // トレンドキーワード抽出
-    const trendKeywords: TrendKeyword[] = useMemo(() => {
-        return extractTrendKeywords(allRawItems, 10);
-    }, [allRawItems]);
-
-    // カテゴリごとのカウント
-    const categoryCounts = useMemo(() => {
-        const allRaw = collectBySources(shownData, activeSources);
-        const counts: Record<NewsCategory, number> = {
-            all: allRaw.length,
-            fx: 0, stocks: 0, bonds: 0, commodities: 0, crypto: 0, economy: 0,
-        };
-        allRaw.forEach(item => {
-            const cat = categorizeArticle(item.title);
-            if (cat !== 'all') counts[cat]++;
-        });
-        return counts;
-    }, [shownData, activeSources]);
+    // 受け取った時刻ではなく、サーバーが取得した時刻（キャッシュが返っても「今」に見えないように）
+    const lastUpdated = data ? new Date(data.updatedAt).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo' }) : '';
 
     // トップストーリー
     const topStory = timelineItems[0] || null;
     const remainingItems = timelineItems.slice(1);
 
-    // ブックマーク操作
-    const handleBookmark = (item: NewsItem) => {
-        if (checkBookmarked(item.url)) {
-            setBookmarks(removeBookmark(item.url));
-        } else {
-            setBookmarks(addBookmark({ url: item.url, title: item.title, source: item.source }));
-        }
-    };
-
     // トレンドキーワードタップ時の切り替え
-    const handleKeywordClick = (word: string) => {
-        if (searchQuery === word) {
-            setSearchQuery('');
-        } else {
-            setSearchQuery(word);
-        }
-    };
+    const handleKeywordClick = (word: string) => setSearchQuery(searchQuery === word ? '' : word);
 
     return (
         <MarketDataProvider>
@@ -311,7 +194,7 @@ export default function Home() {
 
                             <Link
                                 href="/markets"
-                                className="header-action-btn text-xs px-2.5 gap-1"
+                                className="header-action-btn w-auto! whitespace-nowrap text-xs px-2.5 gap-1"
                                 title="世界の市場"
                                 aria-label="世界の市場"
                             >
@@ -323,7 +206,7 @@ export default function Home() {
                             <PWAInstallPrompt />
 
                             <button
-                                onClick={() => setShowHistory(true)}
+                                onClick={() => setHistoryData(getDailyHistory())}
                                 className="header-action-btn"
                                 title="過去の記事アーカイブ"
                                 aria-label="過去の記事アーカイブ"
@@ -349,7 +232,7 @@ export default function Home() {
                             </div>
 
                             <button
-                                onClick={() => fetchNews(true)}
+                                onClick={() => reload(true)}
                                 disabled={loading}
                                 className="header-action-btn"
                                 title={lastUpdated ? `ニュースを更新（最終更新 ${lastUpdated}）` : 'ニュースを更新'}
@@ -529,10 +412,10 @@ export default function Home() {
             )}
 
             {/* History Modal */}
-            {showHistory && (
+            {historyData && (
                 <HistoryList
                     historyData={historyData}
-                    onClose={() => setShowHistory(false)}
+                    onClose={() => setHistoryData(null)}
                 />
             )}
 

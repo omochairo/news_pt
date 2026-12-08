@@ -13,6 +13,8 @@ export interface HealthInput {
      * emptySince は 0 件が続いている媒体の、続き始めた時刻（その間は前回の記事を表示している）
      */
     news: { counts: Record<string, number>; stale: boolean; emptySince?: Record<string, string> } | null;
+    /** ドメインや URL が無くなった RSS（同じ媒体の別の RSS が取れていると、件数には出ない） */
+    deadFeeds?: { url: string; reason: string }[];
 }
 
 export interface HealthReport {
@@ -46,5 +48,6 @@ export function evaluateHealth(input: HealthInput, now = Date.now()): HealthRepo
             }
         }
     }
+    for (const { url, reason } of input.deadFeeds ?? []) problems.push(`feed ${url}: ${reason}`);
     return { ok: problems.length === 0, problems };
 }

@@ -46,8 +46,9 @@ export function extractTrendKeywords(items: NewsItem[], limit: number = 10): Tre
         }
 
         // 2. 簡易的な単語切り出し。日本語の見出しは空白で区切られないので、
-        //    カタカナ語・漢字の連なり・英単語を正規表現で拾う
-        const tokens = title.match(/[ァ-ヴー]{3,}|[一-龠々]{2,6}|[A-Za-z][A-Za-z0-9&]{1,}/g) || [];
+        //    カタカナ語・漢字の連なり・英単語を正規表現で拾う。漢字の長さは切らない
+        //    （6 文字で切ると「銀行監督委員会」が「銀行監督委員」と「会」に割れる）
+        const tokens = title.match(/[ァ-ヴー]{3,}|[一-龠々]{2,}|[A-Za-z][A-Za-z0-9&]{1,}/g) || [];
 
         for (const token of tokens) {
             // 数字のみ、1文字、またはストップワードはスキップ
