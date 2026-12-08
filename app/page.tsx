@@ -194,7 +194,7 @@ export default function Home() {
 
                             <Link
                                 href="/markets"
-                                className="header-action-btn text-xs px-2.5 gap-1"
+                                className="header-action-btn w-auto! whitespace-nowrap text-xs px-2.5 gap-1"
                                 title="世界の市場"
                                 aria-label="世界の市場"
                             >

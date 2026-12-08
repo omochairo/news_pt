@@ -17,21 +17,27 @@ function loadSw() {
     const caches = { open: async () => cache, match: async (req: { url: string }) => store.get(req.url) };
     const fetch = vi.fn(async () => ({ status: 200, clone: () => 'copy' }));
     const self = { addEventListener: (t: string, fn: (e: unknown) => void) => { listeners[t] = fn; }, location: { origin: ORIGIN } };
-    vm.runInNewContext(readFileSync(join(__dirname, '../public/sw.js'), 'utf8'), { self, caches, fetch, URL, console });
+    vm.runInNewContext(readFileSync(join(__dirname, '../public/sw.js'), 'utf8'), { self, caches, fetch, URL, console: { warn: vi.fn() } });
 
     /** SW が応答を引き受けたら true */
     async function request(url: string) {
         const pending: Promise<unknown>[] = [];
         let handled = false;
+        let dispatching = true;
         listeners.fetch({
             request: { url, method: 'GET', mode: 'cors' },
             respondWith: (p: Promise<unknown>) => { handled = true; pending.push(p); },
-            waitUntil: (p: Promise<unknown>) => pending.push(p),
+            // 実物は、応答を返し終えた後に呼ぶと例外になる。ここでは、イベントの処理中だけ許す
+            waitUntil: (p: Promise<unknown>) => {
+                if (!dispatching) throw new Error('InvalidStateError');
+                pending.push(p);
+            },
         });
+        dispatching = false;
         for (let i = 0; i < pending.length; i++) await pending[i];
         return handled;
     }
-    return { request, store };
+    return { request, store, fetch };
 }
 
 describe('sw.js: fetch', () => {
@@ -46,6 +52,17 @@ describe('sw.js: fetch', () => {
             'https://other.example/pixel.png',
         ]) expect(await request(url)).toBe(false);
         expect([...store.keys()]).toEqual([`${ORIGIN}/_next/static/chunks/a.js`, `${ORIGIN}/manifest.json`]);
+    });
+
+    it('キャッシュがあれば先に返し、裏で取り直した応答に替える。取り直しに失敗しても残す', async () => {
+        const { request, store, fetch } = loadSw();
+        const url = `${ORIGIN}/manifest.json`;
+        store.set(url, 'old');
+        fetch.mockRejectedValueOnce(new Error('offline'));
+        expect(await request(url)).toBe(true);
+        expect(store.get(url)).toBe('old');
+        await request(url);
+        expect(store.get(url)).toBe('copy');
     });
 
     it('ビルドのファイルは 150 件までにし、古いものから捨てる（ほかの静的ファイルは残す）', async () => {

@@ -74,19 +74,13 @@ self.addEventListener('fetch', (event) => {
     // 静的ファイルは Stale-while-revalidate。それ以外はブラウザに任せる
     if (!isStaticAsset(new URL(event.request.url))) return;
 
-    event.respondWith(
-        caches.match(event.request).then((cachedResponse) => {
-            const fetchPromise = fetch(event.request).then((networkResponse) => {
-                if (networkResponse && networkResponse.status === 200) {
-                    const cacheCopy = networkResponse.clone();
-                    event.waitUntil(putAndTrim(event.request, cacheCopy).catch((err) => console.warn('SW cache failed:', err)));
-                }
-                return networkResponse;
-            }).catch(() => cachedResponse);
-
-            return cachedResponse || fetchPromise;
-        })
+    const network = fetch(event.request);
+    // waitUntil は、キャッシュを返し終える前（ここ）で呼ぶ。後から呼ぶと InvalidStateError になる
+    event.waitUntil(
+        network.then((response) => (response.status === 200 ? putAndTrim(event.request, response.clone()) : undefined))
+            .catch((err) => console.warn('SW cache update failed:', err))
     );
+    event.respondWith(caches.match(event.request).then((cached) => cached || network));
 });
 
 // 変動通知（components/MoveAlerts.tsx）を押したら、開いているタブを前に出す。無ければ開く
