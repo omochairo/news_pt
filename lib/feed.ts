@@ -2,6 +2,7 @@ import type { NewsItem, NewsSource } from './parser';
 import { SOURCES, type NewsKey } from './sources';
 import type { NewsCategory } from './categorizer';
 import { getArticleMeta } from './article-meta';
+import { normalizeText } from './text';
 
 /** /api/news のレスポンス（媒体ごとの記事配列） */
 export type FeedData = Partial<Record<NewsKey, NewsItem[]>>;
@@ -42,14 +43,17 @@ export function compareByDateDesc(a: NewsItem, b: NewsItem): number {
     return tb > ta ? 1 : -1;
 }
 
-/** 検索語・カテゴリ・既読で絞り込む（元の配列は変えない） */
+const searchable = (text: string) => normalizeText(text).toLowerCase();
+
+/** 検索語（空白で区切ると、すべてを含む記事）・カテゴリ・既読で絞り込む（元の配列は変えない） */
 export function filterItems(
     items: NewsItem[],
     { search, category, hiddenUrls }: { search: string; category: NewsCategory; hiddenUrls: ReadonlySet<string> | null },
 ): NewsItem[] {
-    const query = search.toLowerCase();
+    const words = searchable(search).split(/\s+/).filter(Boolean);
+    const matches = (title: string) => words.every(word => title.includes(word));
     return items.filter(item =>
-        (!query || item.title.toLowerCase().includes(query))
+        (words.length === 0 || matches(searchable(item.title)))
         && (category === 'all' || getArticleMeta(item).category === category)
         && !hiddenUrls?.has(item.url));
 }

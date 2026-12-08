@@ -135,8 +135,13 @@ describe('/api/news', () => {
 
     it('?refresh=true の応答は CDN に置かない', async () => {
         const { GET } = await loadRoute();
-        expect((await GET(req())).headers.get('Cache-Control')).toContain('s-maxage=300');
-        expect((await GET(req('?refresh=true'))).headers.get('Cache-Control')).toBe('no-store');
+        const cached = await GET(req());
+        expect(cached.headers.get('Cache-Control')).toContain('s-maxage=300');
+        // これが無いと、CDN は ?refresh=true にも保存済みの応答を返す
+        expect(cached.headers.get('Netlify-Vary')).toBe('query=refresh');
+        const refreshed = await GET(req('?refresh=true'));
+        expect(refreshed.headers.get('Cache-Control')).toBe('no-store');
+        expect(refreshed.headers.get('Netlify-Vary')).toBe('query=refresh');
     });
 
     it('?refresh=true はキャッシュが 1 分より古いときだけ取り直す', async () => {

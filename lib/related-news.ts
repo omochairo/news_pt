@@ -4,6 +4,8 @@
  * detectPrimaryMarket は記事の下に出すチャート 1 本分を返す
  */
 
+import { normalizeText } from './text';
+
 interface RelatedRule {
     pattern: RegExp;
     symbols: string[];
@@ -29,19 +31,22 @@ const RULES: RelatedRule[] = [
     { pattern: /ダウ平均|ダウ工業|NYダウ|ダウ先物|NY株|米国株式市場|ウォール街|\bDow\b|\bWall Street\b/i, symbols: ['^DJI', 'YM=F'] },
     { pattern: /ナスダック|NASDAQ/i, symbols: ['^IXIC', 'NQ=F'] },
     // 「S&P/ASX200」「S&P/TSX」は豪州・カナダの指数
-    { pattern: /S&P(?!\/(ASX|TSX))|米国株|米株/i, symbols: ['^GSPC', 'ES=F'] },
+    { pattern: /S&P ?500|米国株|米株/i, symbols: ['^GSPC', 'ES=F'] },
+    // 格付け会社の S&P（「S&P Global Ratings」「S&Pが格下げ」）は指数ではない
+    { pattern: /S&P(?!\/(ASX|TSX)| ?(Global|グローバル))/i, symbols: ['^GSPC', 'ES=F'], unless: /格付|格下げ|格上げ|Ratings?\b|downgrade|upgrade/i },
     { pattern: /半導体|\bSOX\b|エヌビディア|Nvidia/i, symbols: ['^SOX'] },
     { pattern: /ラッセル|Russell 2000/i, symbols: ['^RUT'] },
     { pattern: /FANG|GAFAM|マグニフィセント|Magnificent Seven/i, symbols: ['^NYFANG'] },
     { pattern: /\bVIX\b|恐怖指数/i, symbols: ['^VIX'] },
     { pattern: /全世界株|オルカン|\bACWI\b/i, symbols: ['ACWI'] },
     // 為替・金利
-    // 「2203円高」は株価の値幅なので、数字の直後の「円高・円安」は除く
+    // 「2203円高」「ダウ259ドル安」は値幅なので、数字の直後の「円高・円安」「ドル高・ドル安」は除く
     // 「ハードル高い」の「ドル高」に当てないよう、長音の直後の「ドル」は除く
-    { pattern: /(?<![\d０-９万千百])円[安高]|円相場|ドル円|(?<!ー)ドル[高安]|為替介入|\byen\b|USD\/?JPY/i, symbols: ['JPY=X'], priority: 1 },
+    { pattern: /(?<![\d万千百])円[安高]|円相場|ドル[・/]?円|(?<![ー\d万千百])ドル[高安]|為替介入|\byen\b|USD\/?JPY/i, symbols: ['JPY=X'], priority: 1 },
     { pattern: /ユーロ円|EUR\/?JPY/i, symbols: ['EURJPY=X'], priority: 1 },
     { pattern: /ユーロドル|ユーロ高|ユーロ安|EUR\/?USD|\beuro\b/i, symbols: ['EURUSD=X'], priority: 1 },
-    { pattern: /ポンド|\bsterling\b|\bGBP\b/i, symbols: ['GBPJPY=X'], priority: 1 },
+    // 「100ポンドのダンベル」は重さ
+    { pattern: /(?<![\d万千百])ポンド|1ポンド\s*(?:=|あたり|当たり)?\s*約?\d|\bsterling\b|\bGBP\b/i, symbols: ['GBPJPY=X'], priority: 1 },
     { pattern: /豪ドル|\bAUD\b/, symbols: ['AUDJPY=X'], priority: 1 },
     { pattern: /米国債|米10年債|米長期金利|米金利|\bTreasur(y|ies)\b/i, symbols: ['^TNX'] },
     { pattern: /日本国債|円債|国債先物|\bJGB/i, symbols: ['JGB10Y'] },
@@ -76,9 +81,9 @@ const RULES: RelatedRule[] = [
     { pattern: /豪州株|豪株|オーストラリア株|\bASX\b|ASX ?200/, symbols: ['^AORD'] },
     { pattern: /ニュージーランド株|NZ株|\bNZX\b/, symbols: ['^NZ50'] },
     // 欧州・中東・アフリカ
-    // ロイターの見出しは英字が全角（「英ＦＴ指数」「独ＤＡＸ指数」）。「FTSE MIB」はイタリア
-    { pattern: /英国株|FTSE(?! ?MIB)|ＦＴ指数/i, symbols: ['^FTSE'] },
-    { pattern: /ドイツ株|\bDAX\b|ＤＡＸ/i, symbols: ['^GDAXI'] },
+    // 「FTSE MIB」はイタリア
+    { pattern: /英国株|FTSE(?! ?MIB)|(?<![A-Z])FT指数/i, symbols: ['^FTSE'] },
+    { pattern: /ドイツ株|(?<![A-Z])DAX(?![A-Z])/i, symbols: ['^GDAXI'] },
     { pattern: /フランス株|CAC ?40/i, symbols: ['^FCHI'] },
     { pattern: /イタリア株|FTSE ?MIB/i, symbols: ['FTSEMIB.MI'] },
     { pattern: /スイス株|\bSMI\b/, symbols: ['^SSMI'] },
@@ -94,17 +99,18 @@ const RULES: RelatedRule[] = [
 
     // ここから下は銘柄名そのものではなく、連想で引く（記事のチャートは上の銘柄名を優先する）
     // 日本の中銀・当局
-    { pattern: /日銀|日本銀行|植田総裁|\bBOJ\b/i, symbols: ['JPY=X', 'JGB10Y'], priority: 3 },
-    { pattern: /為替|介入|財務官/, symbols: ['JPY=X'], priority: 3 },
+    { pattern: /日銀(?!グランプリ)|日本銀行|植田総裁|\bBOJ\b/i, symbols: ['JPY=X', 'JGB10Y'], priority: 3 },
+    // 「メディア介入」「軍事介入」は為替の話ではない
+    { pattern: /為替|(?:円買い|円売り|ドル買い|ドル売り|覆面|協調|単独|口先)介入|(?:日銀|財務省|通貨当局).{0,4}(?<!軍事|武力|政治|メディア)介入|(?<!軍事|武力|政治|メディア|市場)介入(?:への|の|を|に)?(?:警戒|観測|懸念|けん制|可能性|実施|踏み切|辞さ)|財務官/, symbols: ['JPY=X'], priority: 3 },
     // 日本の主力株
     { pattern: /トヨタ|ソニー|ソフトバンクG|ソフトバンクグループ|任天堂|ファーストリテイリング|ファストリ|三菱UFJ|三井住友FG|みずほFG|キーエンス|日立製作所|三菱商事|三井物産|伊藤忠|武田薬品|リクルート/, symbols: ['^N225'], priority: 3 },
-    { pattern: /東京エレクトロン|東エレク|アドバンテスト|レーザーテック|ディスコ|ルネサス|キオクシア/, symbols: ['^SOX', '^N225'], priority: 3 },
+    { pattern: /東京エレクトロン|東エレク|アドバンテスト|レーザーテック|(?<![ァ-ヴー])ディスコ(?![ァ-ヴー]|音楽|調|で|が(?:人気|流行|復活|開催|開店))|ルネサス|キオクシア/, symbols: ['^SOX', '^N225'], priority: 3 },
     // 「株価」だけでは国が分からないので、他国の名前が無い見出しに限って日本株とみなす
     { pattern: /株価|株式市場|株高|株安/, symbols: ['^N225'], unless: /米|NY|欧州|英|独|仏|中国|香港|韓国|台湾|インド/, priority: 3 },
     // 米国の中銀・指標
     { pattern: /FRB|FOMC|パウエル|米連邦準備|\bFed\b|米雇用統計|米CPI|米消費者物価|米GDP|米小売売上高|米PCE/i, symbols: ['^TNX', 'JPY=X'], priority: 3 },
     // 米国の大型ハイテク株（「メタ」はメタン・メタルと紛れるので正式名だけ）
-    { pattern: /アップル|\bApple\b|マイクロソフト|Microsoft|アマゾン|\bAmazon\b|アルファベット|グーグル|Google|メタ・プラットフォームズ|\bMeta\b|テスラ|Tesla|ネットフリックス|Netflix/i, symbols: ['^NYFANG', '^IXIC'], priority: 3 },
+    { pattern: /アップル|\bApple\b|マイクロソフト|Microsoft|アマゾン(?!川|流域|盆地|奥地|先住民|の?(?:熱帯|森林|雨林|密林))|\bAmazon\b|アルファベット|グーグル|Google|メタ・プラットフォームズ|\bMeta\b|テスラ|Tesla|ネットフリックス|Netflix/i, symbols: ['^NYFANG', '^IXIC'], priority: 3 },
     { pattern: /ブロードコム|Broadcom|\bAMD\b|インテル|\bIntel\b|マイクロン|Micron|クアルコム|Qualcomm/i, symbols: ['^SOX'], priority: 3 },
     { pattern: /TSMC|台湾積体電路/, symbols: ['^TWII', '^SOX'], priority: 3 },
     { pattern: /サムスン|Samsung|SKハイニックス|SK hynix/i, symbols: ['^KS11', '^SOX'], priority: 3 },
@@ -121,12 +127,13 @@ const RULES: RelatedRule[] = [
 
 export const RELATED_SYMBOLS = new Set(RULES.flatMap(r => r.symbols));
 
-function matchedRules(title: string): RelatedRule[] {
-    return RULES.filter(rule => rule.pattern.test(title) && !rule.unless?.test(title));
+/** text は normalizeText をかけた見出し */
+function matchedRules(text: string): RelatedRule[] {
+    return RULES.filter(rule => rule.pattern.test(text) && !rule.unless?.test(text));
 }
 
 export function detectRelatedMarkets(title: string): string[] {
-    return [...new Set(matchedRules(title).flatMap(rule => rule.symbols))];
+    return [...new Set(matchedRules(normalizeText(title)).flatMap(rule => rule.symbols))];
 }
 
 /**
@@ -135,9 +142,10 @@ export function detectRelatedMarkets(title: string): string[] {
  */
 export function detectPrimaryMarket(title: string): string | null {
     let best: { rule: RelatedRule; priority: number; at: number } | null = null;
-    for (const rule of matchedRules(title)) {
+    const text = normalizeText(title);
+    for (const rule of matchedRules(text)) {
         const priority = rule.priority ?? 2;
-        const at = title.search(rule.pattern);
+        const at = text.search(rule.pattern);
         if (!best || priority < best.priority || (priority === best.priority && at < best.at)) best = { rule, priority, at };
     }
     return best ? best.rule.symbols[0] : null;

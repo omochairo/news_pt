@@ -237,6 +237,7 @@ async function fetchRssUrls(
 
 const BLOOMBERG_PUBLISHER = /^(Bloomberg|ブルームバーグ)/i;
 const REUTERS_PUBLISHER = /^(Reuters|ロイター)/i;
+const CNN_PUBLISHER = /^CNN/i;
 
 /**
  * Bloomberg ニュース取得 (Google News RSS 経由)
@@ -268,7 +269,7 @@ export async function fetchCNNNews(): Promise<NewsItem[]> {
     const items = await fetchFromGoogleNewsRss('site:cnn.co.jp when:2d', 'CNN', 'CNN.co.jp');
     if (items.length > 0) return items.slice(0, 30);
 
-    return fetchFromGoogleNewsRss('CNN when:2d', 'CNN', 'CNN');
+    return (await fetchFromGoogleNewsRss('CNN when:2d', 'CNN', 'CNN.co.jp', undefined, CNN_PUBLISHER)).slice(0, 30);
 }
 
 /**
