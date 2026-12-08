@@ -6,6 +6,19 @@ import { getArticleMeta } from './article-meta';
 /** /api/news のレスポンス（媒体ごとの記事配列） */
 export type FeedData = Partial<Record<NewsKey, NewsItem[]>>;
 
+/**
+ * 届いた記事で置き換える。ただし 0 件で届いた媒体は、keep に入っていれば表示中の記事を残す
+ * （サーバーが起動直後で、一時的に取れなかった媒体が画面から消えないように）
+ */
+export function mergeFeed<T extends FeedData>(prev: T | null, next: T, keep: ReadonlySet<NewsKey>): T {
+    if (!prev) return next;
+    const merged = { ...next };
+    for (const { key } of SOURCES) {
+        if (!next[key]?.length && prev[key]?.length && keep.has(key)) merged[key] = prev[key];
+    }
+    return merged;
+}
+
 /** 選択中の媒体の記事をまとめて返す */
 export function collectBySources(data: FeedData | null, sources: Set<NewsSource>): NewsItem[] {
     if (!data) return [];

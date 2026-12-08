@@ -22,9 +22,9 @@ import {
 
 const get = vi.mocked(axios.get);
 
-function rss(items: { title: string; link: string; date?: string }[]): string {
+function rss(items: { title: string; link: string; date?: string; source?: string }[]): string {
     return `<?xml version="1.0"?><rss><channel>${items.map(i =>
-        `<item><title>${i.title}</title><link>${i.link}</link>${i.date ? `<pubDate>${i.date}</pubDate>` : ''}</item>`,
+        `<item><title>${i.title}</title><link>${i.link}</link>${i.date ? `<pubDate>${i.date}</pubDate>` : ''}${i.source ? `<source url="https://example.com">${i.source}</source>` : ''}</item>`,
     ).join('')}</channel></rss>`;
 }
 
@@ -49,8 +49,8 @@ afterEach(() => vi.restoreAllMocks());
 describe('Google News 経由の媒体', () => {
     it('Reuters: 見出し末尾の媒体名を落とし、30 件までにする', async () => {
         respond(() => rss([
-            { title: '日銀が金融政策決定会合 - ロイター', link: 'https://jp.reuters.com/a' },
-            { title: '東京外為市場の円相場 | ロイター - Reuters', link: 'https://jp.reuters.com/b' },
+            { title: '日銀が金融政策決定会合 - ロイター', link: 'https://jp.reuters.com/a', date: 'Wed, 01 Oct 2026 03:00:00 GMT' },
+            { title: '東京外為市場の円相場 | ロイター - Reuters', link: 'https://jp.reuters.com/b', date: 'Wed, 01 Oct 2026 02:00:00 GMT' },
             ...many('r', 40),
         ]));
         const items = await fetchReutersNews();
@@ -58,6 +58,29 @@ describe('Google News 経由の媒体', () => {
         expect(items[0]).toMatchObject({ title: '日銀が金融政策決定会合', source: 'Reuters' });
         expect(items[1].title).toBe('東京外為市場の円相場');
         expect(get.mock.calls[0][0]).toContain('news.google.com/rss/search?q=');
+    });
+
+    it('関連度順の後ろにある新しい記事も、新しい順に並べてから 30 件で切るので残る', async () => {
+        const late = { title: '後ろにある最新の記事', link: 'https://example.com/late', date: 'Wed, 01 Oct 2026 09:00:00 GMT' };
+        respond(() => rss([...many('xyz', 40), late]));
+        for (const fetchNews of [fetchBloombergNews, fetchReutersNews, fetchKabutanNews, fetchTradersWebNews, fetchZaiFXNews]) {
+            const items = await fetchNews();
+            expect(items).toHaveLength(30);
+            expect(items[0].url).toBe(late.link);
+        }
+        // CNN は写真の説明だけのページが記事を押し出すので、関連度順のまま
+        expect((await fetchCNNNews())[0].url).toBe('https://example.com/xyz/0');
+    });
+
+    it('Bloomberg・Reuters: 媒体名に触れただけの他社の記事は、その媒体の記事として出さない', async () => {
+        respond(() => rss([
+            { title: '独AFD、州で初の政権＝ブルームバーグ - みんかぶ FX/為替', link: 'https://example.com/1', source: 'みんかぶ FX/為替' },
+            { title: '日本株は続伸して始まった - Bloomberg.com', link: 'https://example.com/2', source: 'Bloomberg.com' },
+            { title: '米国債利回りが上昇している - Bloomberg', link: 'https://example.com/3', source: 'Bloomberg' },
+            { title: '豪中銀が金利を据え置いた - Reuters', link: 'https://example.com/4', source: 'Reuters' },
+        ]));
+        expect((await fetchBloombergNews()).map(i => i.url)).toEqual(['https://example.com/2', 'https://example.com/3']);
+        expect((await fetchReutersNews()).map(i => i.url)).toEqual(['https://example.com/4']);
     });
 
     it('1 回目が 0 件なら 2 つ目のクエリで取り直す', async () => {
@@ -81,7 +104,21 @@ describe('Google News 経由の媒体', () => {
 });
 
 describe('RSS を直接取る媒体', () => {
-    it('日経: 複数の RDF を並列に取り、URL・見出しの重複を除いて並び順を保つ', async () => {
+    it('日経・みんかぶ: どの RDF からも均等に、それぞれの新しい記事から取る', async () => {
+        const name = (url: string) => url.split('/').pop()!.replace('.rdf', '');
+        // どの RDF も古い順に 30 件。番号が大きいほど新しい
+        respond(url => rss(Array.from({ length: 30 }, (_, i) => ({
+            title: `${name(url)} の記事 ${i}番`, link: `https://example.com/${name(url)}/${i}`, date: new Date(Date.UTC(2026, 9, 1, 0, i)).toUTCString(),
+        }))));
+        const count = (items: { url: string }[], feed: string) => items.filter(i => i.url.includes(`/${feed}/`)).length;
+        const nikkei = await fetchNikkeiNews();
+        expect(['markets', 'economy', 'news', 'business'].map(f => count(nikkei, f))).toEqual([15, 15, 15, 15]);
+        expect(nikkei[0].url).toBe('https://example.com/markets/29');
+        const minkabu = await fetchMinkabuFXNews();
+        expect(['statement', 'stock', 'commodity'].map(f => count(minkabu, f))).toEqual([10, 10, 10]);
+    });
+
+    it('日経: 複数の RDF を並列に取り、URL・見出しの重複を除く', async () => {
         respond(url => {
             if (url.endsWith('markets.rdf')) return rss([{ title: '日経の記事そのA', link: 'https://www.nikkei.com/a' }, { title: '日経の記事そのB', link: 'https://www.nikkei.com/b' }]);
             if (url.endsWith('economy.rdf')) return rss([{ title: '日経の記事そのB', link: 'https://www.nikkei.com/b2' }, { title: '日経の記事そのC', link: 'https://www.nikkei.com/c' }]);

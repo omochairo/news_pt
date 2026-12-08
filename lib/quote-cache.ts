@@ -26,7 +26,7 @@ export function createQuoteCache<Q extends { symbol: string }>(fetchAll: () => P
     // 銘柄ごとに、最後に取れた時刻
     const fetchedAt = new Map<string, number>();
 
-    /** キャッシュ（1分）か、切れていれば取り直した値。一度も取れていないまま失敗したら null */
+    /** キャッシュ（1分）か、切れていれば取り直した値。1 銘柄も無ければ null（空の一覧を正常な値として返すと、画面の前回の値が消える） */
     async function get(): Promise<QuotesSnapshot<Q> | null> {
         const now = Date.now();
         if (!memoryCache || now - memoryCache.timestamp >= CACHE_TTL_MS) {
@@ -51,7 +51,7 @@ export function createQuoteCache<Q extends { symbol: string }>(fetchAll: () => P
                 console.error(`${label} API Error:`, error);
             }
         }
-        return memoryCache && { quotes: memoryCache.quotes, updatedAt: memoryCache.updatedAt };
+        return memoryCache && Object.keys(memoryCache.quotes).length > 0 ? { quotes: memoryCache.quotes, updatedAt: memoryCache.updatedAt } : null;
     }
 
     return { get, getLastFetch: () => lastFetch };

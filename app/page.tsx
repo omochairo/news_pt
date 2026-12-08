@@ -37,7 +37,7 @@ function savePreference(key: string, value: string) {
 }
 
 export default function Home() {
-    const { data, loading, reload } = useNewsFeed();
+    const { data, loading, error, reload } = useNewsFeed();
     const [bookmarks, setBookmarks] = useState<BookmarkedItem[]>([]);
     const [readUrls, setReadUrls] = useState<Set<string>>(new Set());
     const [showBookmarks, setShowBookmarks] = useState(false);
@@ -226,9 +226,9 @@ export default function Home() {
                                 )}
                             </button>
 
-                            <div className="text-right hidden md:block">
-                                <div className="text-[10px] text-[var(--text-secondary)] uppercase tracking-wider font-mono">LAST SYNC</div>
-                                <div className="font-mono text-lg">{lastUpdated || '--:--:--'}</div>
+                            <div className="text-right">
+                                <div className="text-[9px] md:text-[10px] text-[var(--text-secondary)] uppercase tracking-wider font-mono whitespace-nowrap">LAST SYNC</div>
+                                <div className="font-mono text-xs md:text-lg">{lastUpdated || '--:--:--'}</div>
                             </div>
 
                             <button
@@ -247,6 +247,10 @@ export default function Home() {
                             </button>
                         </div>
                     </div>
+
+                    {error && data && (
+                        <div role="status" className="text-xs text-amber-400">更新に失敗しました（前回の記事を表示中）</div>
+                    )}
 
                     {/* Single View Mode の場合の統合フィルター */}
                     {viewMode !== 'split' && (
@@ -342,6 +346,16 @@ export default function Home() {
                         <div className="glass-panel h-64 loading-pulse" />
                         <div className="glass-panel h-48 loading-pulse" />
                         <div className="glass-panel h-48 loading-pulse" />
+                    </div>
+                ) : !data ? (
+                    <div role="alert" className="glass-panel px-5 py-12 text-center space-y-4">
+                        <p className="text-sm text-gray-200">ニュースを取得できませんでした</p>
+                        <button
+                            onClick={() => reload(true)}
+                            className="px-4 py-2 rounded-lg text-sm font-semibold bg-blue-600 text-white hover:bg-blue-500 transition-colors"
+                        >
+                            もう一度読み込む
+                        </button>
                     </div>
                 ) : viewMode === 'split' ? (
                     /* DUAL PANEL SPLIT VIEW MODE */

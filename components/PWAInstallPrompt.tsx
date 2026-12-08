@@ -10,7 +10,6 @@ interface BeforeInstallPromptEvent extends Event {
 
 export default function PWAInstallPrompt() {
     const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-    const [isInstallable, setIsInstallable] = useState(false);
 
     useEffect(() => {
         // Service Worker の登録
@@ -24,7 +23,6 @@ export default function PWAInstallPrompt() {
         const handleBeforeInstallPrompt = (e: Event) => {
             e.preventDefault();
             setDeferredPrompt(e as BeforeInstallPromptEvent);
-            setIsInstallable(true);
         };
 
         window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
@@ -37,14 +35,12 @@ export default function PWAInstallPrompt() {
     const handleInstallClick = async () => {
         if (!deferredPrompt) return;
         deferredPrompt.prompt();
-        const { outcome } = await deferredPrompt.userChoice;
-        if (outcome === 'accepted') {
-            setIsInstallable(false);
-        }
+        await deferredPrompt.userChoice;
+        // 案内は 1 回しか出せない。断られたときもボタンを消し、次の beforeinstallprompt でまた出す
         setDeferredPrompt(null);
     };
 
-    if (!isInstallable) return null;
+    if (!deferredPrompt) return null;
 
     return (
         <button

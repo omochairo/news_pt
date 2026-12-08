@@ -209,6 +209,28 @@ describe('ニュース画面', () => {
         await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'ニュースを更新' })); });
         expect(fetchMock.mock.calls.filter(([u]) => String(u).startsWith('/api/news')).length).toBe(calls + 1);
         expect(screen.getAllByText('日経平均が続伸、半導体株が高い').length).toBeGreaterThan(0);
+        expect(screen.getByText('更新に失敗しました（前回の記事を表示中）')).toBeTruthy();
+    });
+
+    it('最初の取得に失敗したら「該当なし」でなく失敗と出し、読み込み直せる', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        // 相場の取得と順番が前後しても、ニュースの 1 回目だけを失敗させる
+        const original = fetchMock.getMockImplementation()!;
+        let failed = false;
+        fetchMock.mockImplementation(async input => {
+            if (String(input).startsWith('/api/news') && !failed) {
+                failed = true;
+                return new Response('', { status: 503 });
+            }
+            return original(input);
+        });
+        render(<Home />);
+        await screen.findByText('ニュースを取得できませんでした');
+        expect(screen.queryByText('該当するニュースがありません')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'もう一度読み込む' }));
+        await screen.findAllByText('日経平均が続伸、半導体株が高い');
+        expect(screen.queryByText('ニュースを取得できませんでした')).toBeNull();
+        fetchMock.mockImplementation(original);
     });
 
     it('下にスクロールすると「先頭へ」が出る', async () => {
@@ -246,6 +268,14 @@ describe('PWAInstallPrompt', () => {
         fireEvent.click(await screen.findByTitle('アプリをホーム画面にインストール'));
         await waitFor(() => expect(screen.queryByTitle('アプリをホーム画面にインストール')).toBeNull());
         expect(event.prompt).toHaveBeenCalled();
+
+        // 断られたときも、押しても何も起きないボタンを残さない。次の案内が来たらまた出す
+        const dismissed = () => Object.assign(new Event('beforeinstallprompt'), { prompt: vi.fn(), userChoice: Promise.resolve({ outcome: 'dismissed' }) });
+        act(() => { window.dispatchEvent(dismissed()); });
+        fireEvent.click(await screen.findByTitle('アプリをホーム画面にインストール'));
+        await waitFor(() => expect(screen.queryByTitle('アプリをホーム画面にインストール')).toBeNull());
+        act(() => { window.dispatchEvent(dismissed()); });
+        expect(screen.getByTitle('アプリをホーム画面にインストール')).toBeTruthy();
         delete (navigator as { serviceWorker?: unknown }).serviceWorker;
     });
 });

@@ -93,13 +93,27 @@ describe('/api/world-markets', () => {
         expect(console.error).toHaveBeenCalled();
     });
 
-    it('初回から全滅しても落ちず、空の一覧を返す', async () => {
-        get.mockRejectedValue(new Error('blocked'));
+    it('初回から全滅したら、空の一覧でなく失敗を返す（画面は前回の値を残す）', async () => {
+        for (const path of ['../app/api/world-markets/route', '../app/api/world-markets/24h/route', '../app/api/market/route']) {
+            get.mockReset().mockRejectedValue(new Error('blocked'));
+            const { GET } = await load<Route>(path);
+            const res = await GET();
+            expect(res.status).toBe(500);
+            expect(res.headers.get('Cache-Control')).toBeNull();
+            // 失敗した回も 1 分は取りに行かない
+            const calls = sparkCalls();
+            await GET();
+            expect(sparkCalls()).toBe(calls);
+        }
+    });
+
+    it('国債だけ取れて Yahoo が全滅したときも失敗を返す', async () => {
+        get.mockImplementation(async (url: string) => {
+            if (url.includes('mof.go.jp')) return { data: MOF_CSV };
+            throw new Error('blocked');
+        });
         const { GET } = await load<Route>('../app/api/world-markets/route');
-        // 初回が全滅しても空のスナップショットとして 200
-        const first = await GET();
-        expect(first.status).toBe(200);
-        expect((await first.json()).quotes).toEqual([]);
+        expect((await GET()).status).toBe(500);
     });
 });
 

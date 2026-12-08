@@ -42,7 +42,11 @@ const quotes24hCache = createQuoteCache<Quote24h>(
     '24h markets',
 );
 
-export const getWorldQuotes = worldCache.get;
+/** 相場の値。国債（財務省）だけ取れて Yahoo が全滅しているときも、取れなかったものとして null */
+export async function getWorldQuotes(): Promise<WorldQuotesSnapshot | null> {
+    const snapshot = await worldCache.get();
+    return snapshot && YAHOO_SYMBOLS.some(symbol => symbol in snapshot.quotes) ? snapshot : null;
+}
 export const getWorldLastFetch = worldCache.getLastFetch;
 export const getQuotes24h = quotes24hCache.get;
 export const get24hLastFetch = quotes24hCache.getLastFetch;
