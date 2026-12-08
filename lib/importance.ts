@@ -42,7 +42,7 @@ export const IMPORTANCE_CONFIGS: Record<ImportanceLevel, ImportanceConfig> = {
 
 /** 速報・市場急変動を示すキーワード */
 const BREAKING_KEYWORDS = [
-    '速報', '暴落', '急落', '急騰', '最高値', '最安値',
+    '暴落', '急落', '急騰', '最高値', '最安値',
     '過去最高', '史上最高', 'alert',
     '制裁', 'デフォルト', '破綻',
     '利上げ決定', '利下げ決定',
@@ -53,6 +53,8 @@ const MARKET = /株価|株式|株安|株高|日経平均|TOPIX|ダウ平均|NY�
 
 /** 市場と関係のない記事にも出る語は、市場が動く使われ方のときだけ速報にする */
 const BREAKING_PATTERNS: { pattern: RegExp; also?: RegExp }[] = [
+    // 統計の「速報値」「GDP2次速報」は、速報の印ではない
+    { pattern: /(?<!次)速報(?!値)/ },
     // ロイターのコラム「Breakingviews」は速報ではない
     { pattern: /\bbreaking\b/i },
     { pattern: /緊急の?(?:利上げ|利下げ|会合|金融政策|声明|FOMC|融資|資金供給|オペ)/ },
