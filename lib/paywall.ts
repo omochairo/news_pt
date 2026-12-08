@@ -8,7 +8,7 @@ export interface PaywallInfo {
 
 // 「有料」は、記事に付いた印（「【有料】」「（有料）」「有料会員限定」）だけに当てる。
 // 「一部作品を有料化」「有料道路」「有料会員が1億人」は、有料の何かを扱った普通の記事
-const PAYWALL_PATTERN = /[【\[(<〈「]有料|有料記事|会員限定|購読者限定|ペイウォール|paywall|subscribers|premium/i;
+const PAYWALL_PATTERN = /[【\[(<〈《『〔]有料(?:版|限定)?[】\])>〉》』〕]|^有料:|有料記事|有料会員向け|会員限定|購読者限定|ペイウォール|paywall|subscribers|premium/i;
 
 /**
  * ニュース記事が有料記事・会員限定（Paywall）かどうか判定する

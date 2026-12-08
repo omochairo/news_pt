@@ -46,7 +46,7 @@ const RULES: RelatedRule[] = [
     { pattern: /ユーロ円|EUR\/?JPY/i, symbols: ['EURJPY=X'], priority: 1 },
     { pattern: /ユーロドル|ユーロ高|ユーロ安|EUR\/?USD|\beuro\b/i, symbols: ['EURUSD=X'], priority: 1 },
     // 「100ポンドのダンベル」は重さ
-    { pattern: /(?<![\d万千百])ポンド|1ポンド=?\d|\bsterling\b|\bGBP\b/i, symbols: ['GBPJPY=X'], priority: 1 },
+    { pattern: /(?<![\d万千百])ポンド|1ポンド\s*(?:=|あたり|当たり)?\s*約?\d|\bsterling\b|\bGBP\b/i, symbols: ['GBPJPY=X'], priority: 1 },
     { pattern: /豪ドル|\bAUD\b/, symbols: ['AUDJPY=X'], priority: 1 },
     { pattern: /米国債|米10年債|米長期金利|米金利|\bTreasur(y|ies)\b/i, symbols: ['^TNX'] },
     { pattern: /日本国債|円債|国債先物|\bJGB/i, symbols: ['JGB10Y'] },
@@ -83,7 +83,7 @@ const RULES: RelatedRule[] = [
     // 欧州・中東・アフリカ
     // 「FTSE MIB」はイタリア
     { pattern: /英国株|FTSE(?! ?MIB)|(?<![A-Z])FT指数/i, symbols: ['^FTSE'] },
-    { pattern: /ドイツ株|\bDAX\b/i, symbols: ['^GDAXI'] },
+    { pattern: /ドイツ株|(?<![A-Z])DAX(?![A-Z])/i, symbols: ['^GDAXI'] },
     { pattern: /フランス株|CAC ?40/i, symbols: ['^FCHI'] },
     { pattern: /イタリア株|FTSE ?MIB/i, symbols: ['FTSEMIB.MI'] },
     { pattern: /スイス株|\bSMI\b/, symbols: ['^SSMI'] },
@@ -101,10 +101,10 @@ const RULES: RelatedRule[] = [
     // 日本の中銀・当局
     { pattern: /日銀(?!グランプリ)|日本銀行|植田総裁|\bBOJ\b/i, symbols: ['JPY=X', 'JGB10Y'], priority: 3 },
     // 「メディア介入」「軍事介入」は為替の話ではない
-    { pattern: /為替|(?:円買い|円売り|ドル買い|ドル売り|覆面|協調|単独|口先)介入|(?<!軍事|武力|政治|メディア)介入(?:への)?(?:警戒|観測|懸念|けん制)|財務官/, symbols: ['JPY=X'], priority: 3 },
+    { pattern: /為替|(?:円買い|円売り|ドル買い|ドル売り|覆面|協調|単独|口先)介入|(?:日銀|財務省|通貨当局).{0,4}(?<!軍事|武力|政治|メディア)介入|(?<!軍事|武力|政治|メディア|市場)介入(?:への|の|を|に)?(?:警戒|観測|懸念|けん制|可能性|実施|踏み切|辞さ)|財務官/, symbols: ['JPY=X'], priority: 3 },
     // 日本の主力株
     { pattern: /トヨタ|ソニー|ソフトバンクG|ソフトバンクグループ|任天堂|ファーストリテイリング|ファストリ|三菱UFJ|三井住友FG|みずほFG|キーエンス|日立製作所|三菱商事|三井物産|伊藤忠|武田薬品|リクルート/, symbols: ['^N225'], priority: 3 },
-    { pattern: /東京エレクトロン|東エレク|アドバンテスト|レーザーテック|(?<![ァ-ヴー])ディスコ(?=$|[、,\-:(は株や]|など|が(?!人気|流行|復活|開))|ルネサス|キオクシア/, symbols: ['^SOX', '^N225'], priority: 3 },
+    { pattern: /東京エレクトロン|東エレク|アドバンテスト|レーザーテック|(?<![ァ-ヴー])ディスコ(?![ァ-ヴー]|音楽|調|で|が(?:人気|流行|復活|開催|開店))|ルネサス|キオクシア/, symbols: ['^SOX', '^N225'], priority: 3 },
     // 「株価」だけでは国が分からないので、他国の名前が無い見出しに限って日本株とみなす
     { pattern: /株価|株式市場|株高|株安/, symbols: ['^N225'], unless: /米|NY|欧州|英|独|仏|中国|香港|韓国|台湾|インド/, priority: 3 },
     // 米国の中銀・指標
