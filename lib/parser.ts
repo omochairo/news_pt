@@ -1,6 +1,7 @@
 import axios from 'axios';
 import * as cheerio from 'cheerio';
 
+import { compareByDateDesc } from './feed';
 import type { NewsSource } from './sources';
 
 export type { NewsSource };
@@ -59,6 +60,24 @@ export function isSafeHttpUrl(url: string): boolean {
 }
 
 /**
+ * 複数の一覧の上から 1 件ずつ交互に取り、URL・見出しの重複を除いて 1 本にする。
+ * つなげてから先頭 N 件で切ると、最初の一覧だけで枠が埋まり、後ろの一覧の記事が 1 件も出ない
+ */
+function interleave(lists: NewsItem[][]): NewsItem[] {
+    const merged: NewsItem[] = [];
+    const seen = new Set<string>();
+    for (let row = 0; row < Math.max(0, ...lists.map(l => l.length)); row++) {
+        for (const list of lists) {
+            const item = list[row];
+            if (!item || seen.has(item.url) || seen.has(item.title)) continue;
+            seen.add(item.url).add(item.title);
+            merged.push(item);
+        }
+    }
+    return merged;
+}
+
+/**
  * RSS (RDF / RSS 2.0 / Atom) XML文字列から NewsItem[] をパースする共通ヘルパー
  */
 export function parseRssXml(
@@ -67,6 +86,8 @@ export function parseRssXml(
     titleCleaner?: (t: string) => string,
     /** 指定すると、<category> がこのどれかに当たる記事だけを残す */
     categories?: string[],
+    /** 指定すると、<source>（Google News が付ける配信元の名前）がこれに当たらない記事を捨てる */
+    publisher?: RegExp,
 ): NewsItem[] {
     const $ = cheerio.load(xmlData, { xmlMode: true });
     const news: NewsItem[] = [];
@@ -76,6 +97,8 @@ export function parseRssXml(
     items.each((_, el) => {
         const item = $(el);
         if (categories && !item.find('category').toArray().some(c => categories.includes($(c).text().trim()))) return;
+        const publisherName = item.find('source').text().trim();
+        if (publisher && publisherName && !publisher.test(publisherName)) return;
         // 改行入りの見出し（東洋経済など）を 1 行にする
         let title = item.find('title').text().trim().replace(/\s*\n\s*/g, ' ');
         if (titleCleaner) {
@@ -113,9 +136,16 @@ export function parseRssXml(
 }
 
 /**
- * Google News RSS から指定されたクエリで記事を取得する共通関数
+ * Google News RSS から指定されたクエリで記事を取得する共通関数。並びは Google の関連度順（新しい順ではない）。
+ * 媒体名の語で検索するときは、その語に触れた他社の記事も返るので publisher で配信元を絞る
  */
-async function fetchFromGoogleNewsRss(query: string, source: NewsSource, cleanSuffix?: string, extraCleaner?: (t: string) => string): Promise<NewsItem[]> {
+async function fetchFromGoogleNewsRss(
+    query: string,
+    source: NewsSource,
+    cleanSuffix?: string,
+    extraCleaner?: (t: string) => string,
+    publisher?: RegExp,
+): Promise<NewsItem[]> {
     try {
         const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=ja&gl=JP&ceid=JP:ja`;
         const response = await axios.get(rssUrl, {
@@ -136,11 +166,16 @@ async function fetchFromGoogleNewsRss(query: string, source: NewsSource, cleanSu
             // 媒体側のタイトルに付いている「 | ロイター」等も落とす
             cleaned = cleaned.replace(/\s*[|｜]\s*(ロイター|Reuters|ブルームバーグ|Bloomberg|CNN\.co\.jp|日本経済新聞)\s*$/i, '').trim();
             return extraCleaner ? extraCleaner(cleaned).trim() : cleaned;
-        });
+        }, undefined, publisher);
     } catch (error) {
         console.error(`Google News RSS fetch failed for ${source} (${query}):`, error instanceof Error ? error.message : error);
         return [];
     }
+}
+
+/** 新しい順に並べてから件数で切る（並べずに切ると、後ろにある新しい記事が落ちる） */
+function newest(items: NewsItem[], limit: number): NewsItem[] {
+    return [...items].sort(compareByDateDesc).slice(0, limit);
 }
 
 /**
@@ -167,7 +202,7 @@ function permanentFailure(error: unknown): string | null {
 }
 
 /**
- * 複数の RSS URL を並列に取得し、URL の並び順を保ったまま重複を除いて結合する。
+ * 複数の RSS URL を並列に取得し、それぞれの新しい記事から交互に取って 1 本にする（重複は除く）。
  * 直列だと 1 本 8 秒のタイムアウトが URL 数だけ積み上がり、関数の実行上限を超えうる。
  */
 async function fetchRssUrls(
@@ -184,7 +219,7 @@ async function fetchRssUrls(
         }))
     );
 
-    const allItems: NewsItem[] = [];
+    const lists: NewsItem[][] = [];
     results.forEach((result, i) => {
         if (result.status === 'rejected') {
             const error = result.reason;
@@ -194,25 +229,24 @@ async function fetchRssUrls(
             return;
         }
         deadFeeds.delete(urls[i]);
-        for (const item of parseRssXml(result.value.data, source, titleCleaner, categories)) {
-            if (!allItems.some(n => n.url === item.url || n.title === item.title)) {
-                allItems.push(item);
-            }
-        }
+        lists.push(parseRssXml(result.value.data, source, titleCleaner, categories).sort(compareByDateDesc));
     });
 
-    return allItems;
+    return interleave(lists);
 }
+
+const BLOOMBERG_PUBLISHER = /^(Bloomberg|ブルームバーグ)/i;
+const REUTERS_PUBLISHER = /^(Reuters|ロイター)/i;
 
 /**
  * Bloomberg ニュース取得 (Google News RSS 経由)
  * 「ブルームバーグ」キーワードで記事（ニュース）のみを抽出
  */
 export async function fetchBloombergNews(): Promise<NewsItem[]> {
-    const items = await fetchFromGoogleNewsRss('ブルームバーグ when:2d', 'Bloomberg', 'Bloomberg.com');
-    if (items.length > 0) return items.slice(0, 30);
+    const items = await fetchFromGoogleNewsRss('ブルームバーグ when:2d', 'Bloomberg', 'Bloomberg.com', undefined, BLOOMBERG_PUBLISHER);
+    if (items.length > 0) return newest(items, 30);
 
-    return fetchFromGoogleNewsRss('ブルームバーグ ニュース when:2d', 'Bloomberg', 'Bloomberg');
+    return newest(await fetchFromGoogleNewsRss('ブルームバーグ ニュース when:2d', 'Bloomberg', 'Bloomberg', undefined, BLOOMBERG_PUBLISHER), 30);
 }
 
 /**
@@ -220,14 +254,15 @@ export async function fetchBloombergNews(): Promise<NewsItem[]> {
  * 「ロイター」キーワードで記事（ニュース）のみを抽出
  */
 export async function fetchReutersNews(): Promise<NewsItem[]> {
-    const items = await fetchFromGoogleNewsRss('ロイター when:2d', 'Reuters', 'ロイター');
-    if (items.length > 0) return items.slice(0, 30);
+    const items = await fetchFromGoogleNewsRss('ロイター when:2d', 'Reuters', 'ロイター', undefined, REUTERS_PUBLISHER);
+    if (items.length > 0) return newest(items, 30);
 
-    return fetchFromGoogleNewsRss('ロイター ニュース when:2d', 'Reuters', 'ロイター');
+    return newest(await fetchFromGoogleNewsRss('ロイター ニュース when:2d', 'Reuters', 'ロイター', undefined, REUTERS_PUBLISHER), 30);
 }
 
 /**
- * CNN ニュース取得
+ * CNN ニュース取得。ここだけは Google の関連度順のまま切る。
+ * 写真の説明文だけのページも多く配信されていて、新しい順にするとそれが記事を押し出す
  */
 export async function fetchCNNNews(): Promise<NewsItem[]> {
     const items = await fetchFromGoogleNewsRss('site:cnn.co.jp when:2d', 'CNN', 'CNN.co.jp');
@@ -248,7 +283,8 @@ export async function fetchNikkeiNews(): Promise<NewsItem[]> {
     ];
     const items = await fetchFromWorRdf(rdfUrls, 'Nikkei');
 
-    if (items.length > 0) return items.slice(0, 35);
+    // 4 本から均等に取るので、市況（markets）の記事が減りすぎないよう多めに残す
+    if (items.length > 0) return items.slice(0, 60);
 
     return fetchFromGoogleNewsRss('site:nikkei.com when:1d', 'Nikkei', '日本経済新聞');
 }
@@ -305,7 +341,7 @@ export async function fetchBOJNews(): Promise<NewsItem[]> {
  */
 export async function fetchKabutanNews(): Promise<NewsItem[]> {
     const items = await fetchFromGoogleNewsRss('site:kabutan.jp when:2d', 'Kabutan', '株探');
-    return items.slice(0, 30);
+    return newest(items, 30);
 }
 
 /**
@@ -315,7 +351,7 @@ export async function fetchTradersWebNews(): Promise<NewsItem[]> {
     // 見出しの末尾に「 | 個別記事 | ニュース」のような分類が付く
     const items = await fetchFromGoogleNewsRss('site:traders.co.jp when:3d', 'TradersWeb', 'トレーダーズ・ウェブ',
         t => t.replace(/(\s*[|｜]\s*[^|｜]{1,12})+$/, ''));
-    return items.slice(0, 30);
+    return newest(items, 30);
 }
 
 /**
@@ -325,7 +361,7 @@ export async function fetchZaiFXNews(): Promise<NewsItem[]> {
     // 見出しの末尾に「｜FX・為替ニュース」が付く
     const items = await fetchFromGoogleNewsRss('site:zai.diamond.jp when:3d', 'ZaiFX', 'ザイFX',
         t => t.replace(/\s*[|｜]\s*FX・為替ニュース$/, ''));
-    return items.slice(0, 30);
+    return newest(items, 30);
 }
 
 /**
@@ -443,13 +479,7 @@ export async function fetchDiamondNews(now: Date = new Date()): Promise<NewsItem
     });
     // どの一覧も新しい順なので、上から 1 件ずつ交互に取る。つなげて先頭 30 件にすると、
     // 最初のテーマの数週間前の記事で枠が埋まり、後ろのテーマの新しい記事が入らない
-    const listed: NewsItem[] = [];
-    for (let row = 0; row < Math.max(0, ...lists.map(l => l.length)); row++) {
-        for (const list of lists) {
-            const item = list[row];
-            if (item && !listed.some(n => n.url === item.url)) listed.push(item);
-        }
-    }
+    const listed = interleave(lists);
 
     if (listed.length > 0) {
         const items = await enrichFromPage(listed.slice(0, 30), inspectDiamondPage);

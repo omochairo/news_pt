@@ -13,7 +13,7 @@ import {
     fetchDiamondNews,
     NewsItem,
 } from './parser';
-import { SOURCES, type NewsKey } from './sources';
+import { SOURCES, UNMONITORED_SOURCES, type NewsKey } from './sources';
 
 /** /api/news と /api/health が共有するニュースの取得とキャッシュ */
 
@@ -37,8 +37,12 @@ const FETCHERS: Record<NewsKey, () => Promise<NewsItem[]>> = {
 };
 
 // メモリ内キャッシュ (サーバーが起動している間保持)
-let memoryCache: { data: NewsData; timestamp: number } | null = null;
+let memoryCache: { data: NewsData; timestamp: number; retrySoon: boolean } | null = null;
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5分間キャッシュ
+// 起動直後に取れず、前回の記事でも埋められない媒体があるときは、早めに取り直す。
+// 止まったままの媒体のために外部へ 5 倍取りに行き続けないよう、0 件になってから RETRY_SOON_FOR_MS の間だけ
+const RETRY_TTL_MS = 60 * 1000;
+const RETRY_SOON_FOR_MS = 5 * 60 * 1000;
 // ?refresh=true は誰でも付けられるので、キャッシュがこれより新しい間は無視する（外部への連打で BAN されないように）
 const MIN_REFRESH_INTERVAL_MS = 60 * 1000;
 // 同時に来たリクエストが、それぞれ外部へ取りに行かないようにする
@@ -86,19 +90,27 @@ export function getNewsEmptySince(): Partial<Record<NewsSource, string>> {
     return emptySince;
 }
 
+/** 媒体が欠けたままで、まだ取り直す価値があるか（正常でも 0 件になる媒体は見ない） */
+function shouldRetrySoon(data: NewsData, now: number): boolean {
+    return NEWS_SOURCES.some(source => {
+        const since = emptySince[source];
+        return data[source].length === 0 && !UNMONITORED_SOURCES.has(source) && !!since && now - Date.parse(since) < RETRY_SOON_FOR_MS;
+    });
+}
+
 export type NewsResult =
-    | { data: NewsData; cache: 'HIT' | 'MISS' | 'STALE-FALLBACK' }
+    | { data: NewsData; cache: 'HIT' | 'MISS' | 'STALE-FALLBACK'; retrySoon: boolean }
     | null;
 
-/** キャッシュ（5分）か、切れていれば取り直した値。取れず、キャッシュも無ければ null */
+/** キャッシュ（5分。欠けた媒体があれば1分）か、切れていれば取り直した値。取れず、キャッシュも無ければ null */
 export async function getNews(requestRefresh = false): Promise<NewsResult> {
     const now = Date.now();
     const cacheAge = memoryCache ? now - memoryCache.timestamp : Infinity;
     const forceRefresh = requestRefresh && cacheAge >= MIN_REFRESH_INTERVAL_MS;
 
     // 有効なキャッシュがあれば即座に返却 (外部リクエストBAN防止)
-    if (memoryCache && !forceRefresh && cacheAge < CACHE_TTL_MS) {
-        return { data: memoryCache.data, cache: 'HIT' };
+    if (memoryCache && !forceRefresh && cacheAge < (memoryCache.retrySoon ? RETRY_TTL_MS : CACHE_TTL_MS)) {
+        return { data: memoryCache.data, cache: 'HIT', retrySoon: memoryCache.retrySoon };
     }
 
     try {
@@ -107,10 +119,11 @@ export async function getNews(requestRefresh = false): Promise<NewsResult> {
         }
         const result = await inflight;
         // 取得に時間がかかっても TTL が短くならないよう、取得が終わった時刻を記録する
-        memoryCache = { data: result, timestamp: Date.now() };
-        return { data: result, cache: 'MISS' };
+        const retrySoon = shouldRetrySoon(result, now);
+        memoryCache = { data: result, timestamp: Date.now(), retrySoon };
+        return { data: result, cache: 'MISS', retrySoon };
     } catch (error) {
         console.error('API Error in /api/news:', error);
-        return memoryCache ? { data: memoryCache.data, cache: 'STALE-FALLBACK' } : null;
+        return memoryCache ? { data: memoryCache.data, cache: 'STALE-FALLBACK', retrySoon: memoryCache.retrySoon } : null;
     }
 }

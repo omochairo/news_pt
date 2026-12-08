@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 
@@ -23,6 +24,16 @@ describe('レイアウトとページ', () => {
         expect(watcher.type).toBe(MoveAlertsWatcher);
         expect(metadata.manifest).toBe('/manifest.json');
         expect(viewport.themeColor).toBe('#0a0e14');
+    });
+
+    it('マニフェストに、インストールに要る 192px・512px のアイコンがあり、実物の大きさと合う', () => {
+        const { icons } = JSON.parse(readFileSync('public/manifest.json', 'utf8')) as { icons: { src: string; sizes: string; type: string; purpose?: string }[] };
+        const pngs = icons.filter(i => i.type === 'image/png');
+        expect(pngs.filter(i => !i.purpose).map(i => i.sizes)).toEqual(['192x192', '512x512']);
+        for (const { src, sizes } of pngs) {
+            const png = readFileSync(`public${src}`);
+            expect(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`).toBe(sizes);
+        }
     });
 
     it('/markets は世界の市場ボードを出す', () => {

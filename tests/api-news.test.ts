@@ -92,6 +92,47 @@ describe('/api/news', () => {
         }
     });
 
+    it('全媒体が 0 件なら、CDN に置かない失敗を返し、1 分は取りに行かない', async () => {
+        vi.useFakeTimers({ now: new Date('2026-10-01T00:00:00Z'), toFake: ['Date'] });
+        Object.values(fetchers).forEach(f => f.mockResolvedValue([]));
+        const { GET } = await loadRoute();
+        const res = await GET(req());
+        expect(res.status).toBe(503);
+        expect(res.headers.get('Cache-Control')).toBe('no-store');
+        vi.setSystemTime(new Date('2026-10-01T00:00:50Z'));
+        await GET(req());
+        expect(fetchers.fetchNikkeiNews).toHaveBeenCalledTimes(1);
+
+        fetchers.fetchNikkeiNews.mockResolvedValue([item('a')]);
+        vi.setSystemTime(new Date('2026-10-01T00:01:01Z'));
+        expect((await GET(req())).status).toBe(200);
+    });
+
+    it('起動直後に欠けた媒体があれば 1 分で取り直し、5 分たっても取れなければ通常の間隔に戻す', async () => {
+        vi.useFakeTimers({ now: new Date('2026-10-01T00:00:00Z'), toFake: ['Date'] });
+        fetchers.fetchCNNNews.mockResolvedValue([]);
+        const { GET } = await loadRoute();
+        expect((await GET(req())).headers.get('Cache-Control')).toBe('public, max-age=0, s-maxage=60');
+        vi.setSystemTime(new Date('2026-10-01T00:01:01Z'));
+        const retried = await GET(req());
+        expect(retried.headers.get('X-Cache')).toBe('MISS');
+
+        vi.setSystemTime(new Date('2026-10-01T00:05:01Z'));
+        expect((await GET(req())).headers.get('Cache-Control')).toContain('s-maxage=300');
+        vi.setSystemTime(new Date('2026-10-01T00:07:00Z'));
+        expect((await GET(req())).headers.get('X-Cache')).toBe('HIT');
+    });
+
+    it('正常でも 0 件になる媒体（東洋経済）と、前回の記事で埋めた媒体では、間隔を縮めない', async () => {
+        vi.useFakeTimers({ now: new Date('2026-10-01T00:00:00Z'), toFake: ['Date'] });
+        fetchers.fetchToyoKeizaiNews.mockResolvedValue([]);
+        const { GET } = await loadRoute();
+        expect((await GET(req())).headers.get('Cache-Control')).toContain('s-maxage=300');
+        fetchers.fetchCNNNews.mockResolvedValue([]);
+        vi.setSystemTime(new Date('2026-10-01T00:06:00Z'));
+        expect((await GET(req())).headers.get('Cache-Control')).toContain('s-maxage=300');
+    });
+
     it('?refresh=true の応答は CDN に置かない', async () => {
         const { GET } = await loadRoute();
         expect((await GET(req())).headers.get('Cache-Control')).toContain('s-maxage=300');

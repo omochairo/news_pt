@@ -101,11 +101,35 @@ describe('jgb-cache', () => {
         vi.useRealTimers();
     });
 
-    it('当月分に 2 行以上あれば、全期間の CSV は取らない', async () => {
-        serve(mofCsv([['R8.10.1', '3.092'], ['R8.10.2', '3.104']]), null);
+    const days = (month: string, n: number): [string, string][] => Array.from({ length: n }, (_, i) => [`R8.${month}.${i + 1}`, `3.${100 + i}`]);
+
+    it('当月分が 20 行あれば、全期間の CSV は取らない', async () => {
+        serve(mofCsv(days('10', 20)), null);
         const { getJgbQuote } = await load();
-        expect(await getJgbQuote()).toMatchObject({ price: 3.104, previousClose: 3.092 });
+        expect((await getJgbQuote())!.history).toHaveLength(20);
         expect(get).toHaveBeenCalledTimes(1);
+    });
+
+    it('当月分が 20 行に足りなければ、全期間の CSV で前月分を足して 20 営業日のチャートにする', async () => {
+        serve(mofCsv([['R8.10.1', '3.092'], ['R8.10.2', '3.104']]), mofCsv(days('9', 30)));
+        const { getJgbQuote } = await load();
+        const quote = (await getJgbQuote())!;
+        expect(quote).toMatchObject({ price: 3.104, previousClose: 3.092 });
+        expect(quote.history).toHaveLength(20);
+        expect(quote.history.slice(-3)).toEqual([3.129, 3.092, 3.104]);
+    });
+
+    it('全期間の CSV が取れない・遅いときは、3 秒で諦めて当月分だけで出す', async () => {
+        const current = mofCsv([['R8.10.1', '3.092'], ['R8.10.2', '3.104']]);
+        serve(current, null);
+        expect((await (await load()).getJgbQuote())!.history).toEqual([3.092, 3.104]);
+
+        vi.useFakeTimers();
+        get.mockImplementation((url: string) => (url === MOF_CURRENT_CSV ? Promise.resolve({ data: current }) : new Promise(() => {})));
+        const { getJgbQuote } = await load();
+        const pending = getJgbQuote();
+        await vi.advanceTimersByTimeAsync(3000);
+        expect((await pending)!.history).toEqual([3.092, 3.104]);
     });
 
     it('月初で当月分が 1 行以下なら、全期間の CSV で前月末を補う', async () => {
@@ -127,7 +151,8 @@ describe('jgb-cache', () => {
         const { getJgbQuote } = await load();
         await getJgbQuote();
         await getJgbQuote();
-        expect(get).toHaveBeenCalledTimes(1);
+        // 当月分と、補完用の全期間（失敗）が 1 回ずつ。失敗した方も 1 分は取りに行かない
+        expect(get).toHaveBeenCalledTimes(2);
         vi.setSystemTime(new Date('2026-10-02T01:00:01Z'));
         serve(null, null);
         expect(await getJgbQuote()).toMatchObject({ price: 3.104 });

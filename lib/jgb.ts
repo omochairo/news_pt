@@ -47,7 +47,7 @@ export function mergeRows(older: JgbRow[], newer: JgbRow[]): JgbRow[] {
 // 基準日の終値は東京の取引終了（15:00 JST）時点の値として扱う
 const closeAt = (date: string) => `${date}T06:00:00.000Z`;
 
-const QUOTE_HISTORY_DAYS = 20;
+export const QUOTE_HISTORY_DAYS = 20;
 
 /** 最新の行を現在値、その前の行を前日として WorldQuote にする。行が 2 つ未満なら null */
 export function toJgbQuote(rows: JgbRow[]): WorldQuote | null {
