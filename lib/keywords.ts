@@ -1,5 +1,6 @@
 import { NewsItem } from './parser';
 import { includesKeyword } from './categorizer';
+import { normalizeText } from './text';
 
 export interface TrendKeyword {
     word: string;
@@ -14,6 +15,9 @@ const STOP_WORDS = new Set([
     '以上', '以下', '未満', '向け', '発言', '関連', '一部', '連続',
     '今年', '来年', '今月', '先月', '前年', '前月', '受け', '巡り',
     '目指す', '行う', '受ける', '受領', '開始', '新設', '急増', '急落',
+    // 定型の見出し（「前場コメント No.12」「話題株ピックアップ【夕刊】」「レーティング日報」「本日の…」）
+    'コメント', 'No', '話題株', 'ピックアップ', 'レーティング', '日報', '本日', '前場', '後場', '午前', '午後', '夕刊', '昼刊', '公表',
+    '指数', '市況', '概況', '反発', '反落', '続伸', '続落', '銘柄', 'NY', 'HD', 'CEO',
     // 媒体名
     'Reuters', 'Bloomberg', 'CNN', 'ロイター', 'ブルームバーグ', '日本経済新聞', '日経', 'CoinPost', 'CoinDesk',
 ]);
@@ -36,7 +40,7 @@ export function extractTrendKeywords(items: NewsItem[], limit: number = 10): Tre
     const wordCounts: Record<string, number> = {};
 
     for (const item of items) {
-        const title = item.title;
+        const title = normalizeText(item.title);
 
         // 1. 優先キーワードのマッチング
         for (const term of FINANCIAL_PRIORITY_TERMS) {

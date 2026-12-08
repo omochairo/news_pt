@@ -135,7 +135,10 @@ describe('/api/news', () => {
 
     it('?refresh=true の応答は CDN に置かない', async () => {
         const { GET } = await loadRoute();
-        expect((await GET(req())).headers.get('Cache-Control')).toContain('s-maxage=300');
+        const cached = await GET(req());
+        expect(cached.headers.get('Cache-Control')).toContain('s-maxage=300');
+        // これが無いと、CDN は ?refresh=true にも保存済みの応答を返す
+        expect(cached.headers.get('Netlify-Vary')).toBe('query=refresh');
         expect((await GET(req('?refresh=true'))).headers.get('Cache-Control')).toBe('no-store');
     });
 

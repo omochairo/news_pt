@@ -23,6 +23,8 @@ export async function GET(request: Request) {
             'Cache-Control': result.retrySoon
                 ? 'public, max-age=0, s-maxage=60'
                 : 'public, max-age=300, s-maxage=300, stale-while-revalidate=600',
+            // Netlify の CDN は、指定しないと ?refresh=true を区別せず、更新ボタンにも保存済みの応答を返す
+            'Netlify-Vary': 'query=refresh',
             'X-Cache': result.cache,
         },
     });

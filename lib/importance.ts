@@ -1,4 +1,5 @@
 import { includesKeyword } from './categorizer';
+import { normalizeText } from './text';
 
 /**
  * ニュース記事の重要度スコアリング
@@ -41,11 +42,28 @@ export const IMPORTANCE_CONFIGS: Record<ImportanceLevel, ImportanceConfig> = {
 
 /** 速報・市場急変動を示すキーワード */
 const BREAKING_KEYWORDS = [
-    '速報', '緊急', '暴落', '急落', '急騰', '最高値', '最安値',
-    '過去最高', '史上最高', '史上初', 'breaking', 'alert',
-    '戦争', '制裁', 'デフォルト', '破綻', '倒産', '解任',
-    '利上げ決定', '利下げ決定', '緊急利上げ', '介入',
+    '速報', '暴落', '急落', '急騰', '最高値', '最安値',
+    '過去最高', '史上最高', 'alert',
+    '制裁', 'デフォルト', '破綻',
+    '利上げ決定', '利下げ決定',
     'flash crash', 'circuit breaker', 'サーキットブレーカー',
+];
+
+const MARKET = /株価|株式|株安|株高|日経平均|TOPIX|ダウ平均|NYダウ|ナスダック|S&P|時価総額|為替|円相場|ドル円|円安|円高|金利|利回り|国債|原油|金価格|ビットコイン/i;
+
+/** 市場と関係のない記事にも出る語は、市場が動く使われ方のときだけ速報にする */
+const BREAKING_PATTERNS: { pattern: RegExp; also?: RegExp }[] = [
+    // ロイターのコラム「Breakingviews」は速報ではない
+    { pattern: /\bbreaking\b/i },
+    { pattern: /緊急(?:利上げ|利下げ|会合|声明|FOMC|融資|資金供給|オペ)/ },
+    { pattern: /緊急|史上初/, also: MARKET },
+    // 介入した・観測が出たときだけ。「介入警戒」「市場介入はパニック時のみ」「メディア介入」は除く
+    { pattern: /(?:為替|円買い|円売り|ドル買い|ドル売り|覆面|協調|単独)介入(?!.{0,3}(?:警戒|懸念|リスク|可能性|余地|辞さ|けん制|なら|のみ))|(?<!軍事|武力|政治)介入(?:を実施|実施|に踏み切)/ },
+    { pattern: /解任/, also: /CEO|社長|会長|総裁|議長|理事|財務相|財務長官/ },
+    // 倒産の統計・ランキングではなく、個別の倒産
+    { pattern: /(?<!企業)倒産(?!件数|危険|確率|リスク|[急増減\d])/, also: /負債|上場|大手|民事再生/ },
+    // 続いている戦争に触れただけの記事（「イラン戦争前の水準」）は除く
+    { pattern: /戦争(?:に突入|突入|が?勃発|を?開始|状態)|宣戦布告/ },
 ];
 
 /** 高い市場インパクトを示すキーワード */
@@ -63,13 +81,12 @@ const HIGH_KEYWORDS = [
  * タイトルから重要度を判定する
  */
 export function scoreImportance(title: string): ImportanceLevel {
-    // BREAKING判定
-    for (const kw of BREAKING_KEYWORDS) {
-        if (includesKeyword(title, kw)) {
-            return 'breaking';
-        }
+    const text = normalizeText(title);
+    if (BREAKING_KEYWORDS.some(kw => includesKeyword(text, kw))
+        || BREAKING_PATTERNS.some(({ pattern, also }) => pattern.test(text) && (!also || also.test(text)))) {
+        return 'breaking';
     }
 
     // HIGH判定（1 つでも当たれば HIGH。実データで全体の 1 割弱に収まる）
-    return HIGH_KEYWORDS.some(kw => includesKeyword(title, kw)) ? 'high' : 'normal';
+    return HIGH_KEYWORDS.some(kw => includesKeyword(text, kw)) ? 'high' : 'normal';
 }

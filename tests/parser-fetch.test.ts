@@ -101,6 +101,16 @@ describe('Google News 経由の媒体', () => {
         expect((await fetchCNNNews()).map(i => i.title)).toEqual(['米大統領が演説した']);
         expect(get).toHaveBeenCalledTimes(1);
     });
+
+    it('CNN: 予備の検索では、他社の記事を除いて 30 件までにする', async () => {
+        respond(url => rss(url.includes('site%3A') ? [] : [
+            { title: 'CNN ヒーロー賞を受賞した歌手 - Billboard JAPAN', link: 'https://example.com/other', source: 'Billboard JAPAN' },
+            ...Array.from({ length: 35 }, (_, i) => ({ title: `米大統領が演説した ${i}回目 - CNN.co.jp`, link: `https://example.com/cnn/${i}`, source: 'CNN.co.jp' })),
+        ]));
+        const items = await fetchCNNNews();
+        expect(items).toHaveLength(30);
+        expect(items[0]).toMatchObject({ title: '米大統領が演説した 0回目', url: 'https://example.com/cnn/0' });
+    });
 });
 
 describe('RSS を直接取る媒体', () => {
