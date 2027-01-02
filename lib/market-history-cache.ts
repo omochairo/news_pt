@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { HISTORY_RANGES, HistoryRange, QuoteHistory, parseHistory } from './world-markets';
+import { HISTORY_RANGES, HistoryRange, QuoteHistory, keepRecentDays, parseHistory } from './world-markets';
 import { JGB10Y_SYMBOL } from './jgb';
 import { getJgbHistory } from './jgb-cache';
 
@@ -22,9 +22,14 @@ async function fetchHistory(symbol: string, range: HistoryRange): Promise<QuoteH
     // 日本国債 10 年は Yahoo に無いので、財務省の日次 CSV から作る
     if (symbol === JGB10Y_SYMBOL) return getJgbHistory(range);
     const interval = HISTORY_RANGES.find(r => r.id === range)!.interval;
-    const url = `https://query1.finance.yahoo.com/v8/finance/spark?symbols=${encodeURIComponent(symbol)}&range=${range}&interval=${interval}`;
-    const res = await axios.get(url, { headers: { 'User-Agent': USER_AGENT }, timeout: 6000 });
-    return parseHistory(res.data, symbol, range);
+    const fetchSpark = async (yahooRange: HistoryRange): Promise<unknown> => {
+        const url = `https://query1.finance.yahoo.com/v8/finance/spark?symbols=${encodeURIComponent(symbol)}&range=${yahooRange}&interval=${interval}`;
+        return (await axios.get(url, { headers: { 'User-Agent': USER_AGENT }, timeout: 6000 })).data;
+    };
+    const history = parseHistory(await fetchSpark(range), symbol, range);
+    if (history || range !== '5d') return history;
+    // 取引所の休場日をはさむと、Yahoo は先物の 5 日分だけを空で返す。1 か月分から直近 5 日を切り出す
+    return parseHistory(keepRecentDays(await fetchSpark('1mo'), symbol, 5), symbol, range);
 }
 
 /** キャッシュか、切れていれば取り直した推移。取れなかったときは前回の値を stale で返し、それも無ければ null */

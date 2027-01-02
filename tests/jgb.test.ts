@@ -7,6 +7,10 @@ vi.mock('axios', () => ({ default: { get: vi.fn() } }));
 import axios from 'axios';
 const get = vi.mocked(axios.get);
 
+// リクエストの外では after を使えないので、頼まれた処理だけ受け取る
+const { after } = vi.hoisted(() => ({ after: vi.fn() }));
+vi.mock('next/server', async importOriginal => ({ ...(await importOriginal<object>()), after }));
+
 /** 財務省の CSV と同じ形（1 行目・2 行目は日本語の見出し、10 年は 11 列目） */
 export function mofCsv(rows: [string, string][], title = '国債金利情報'): string {
     const header = `${title},,,,,,,,,,,,,,,(単位 : %)\r\n基準日,1年,2年,3年,4年,5年,6年,7年,8年,9年,10年,15年,20年,25年,30年,40年\r\n`;
@@ -95,6 +99,7 @@ describe('jgb-cache', () => {
     beforeEach(() => {
         vi.useFakeTimers({ now: new Date('2026-10-02T12:00:00Z'), toFake: ['Date'] });
         get.mockReset();
+        after.mockReset();
         vi.spyOn(console, 'error').mockImplementation(() => {});
     });
     afterEach(() => {
@@ -131,6 +136,23 @@ describe('jgb-cache', () => {
         const pending = getJgbQuote();
         await vi.advanceTimersByTimeAsync(3000);
         expect((await pending)!.history).toEqual([3.092, 3.104]);
+    });
+
+    it('待ち切れなかった全期間の CSV は、応答の後に取り終えて次の回に使う', async () => {
+        vi.useFakeTimers({ now: new Date('2026-10-02T12:00:00Z') });
+        const current = mofCsv([['R8.10.1', '3.092'], ['R8.10.2', '3.104']]);
+        let finish = (_: { data: string }) => {};
+        get.mockImplementation((url: string) => (url === MOF_CURRENT_CSV ? Promise.resolve({ data: current }) : new Promise(resolve => { finish = resolve; })));
+        const { getJgbQuote } = await load();
+        const first = getJgbQuote();
+        await vi.advanceTimersByTimeAsync(3000);
+        expect((await first)!.history).toHaveLength(2);
+        expect(after).toHaveBeenCalledTimes(1);
+        const background = (after.mock.calls[0][0] as () => Promise<void>)();
+        finish({ data: mofCsv(days('9', 30)) });
+        await background;
+        expect((await getJgbQuote())!.history).toHaveLength(20);
+        expect(after).toHaveBeenCalledTimes(1); // 間に合った回は頼まない
     });
 
     it('月初で当月分が 1 行以下なら、全期間の CSV で前月末を補う', async () => {

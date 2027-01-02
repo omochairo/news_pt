@@ -289,6 +289,18 @@ export interface QuoteHistory {
 
 export const DETAIL_MAX_POINTS = 160;
 
+/** spark 応答の 1 銘柄を、値の付いた直近 days 日分（UTC の日付で数える）の足だけにする */
+export function keepRecentDays(body: unknown, symbol: string, days: number): unknown {
+    const raw = body && typeof body === 'object' ? (body as Record<string, SparkEntry>)[symbol] : undefined;
+    if (!raw || !Array.isArray(raw.timestamp) || !Array.isArray(raw.close)) return body;
+    const dayOf = (sec: number) => Math.floor((sec * 1000) / DAY_MS);
+    const { timestamp, close } = raw;
+    const bars = timestamp.flatMap((t, i) => (isNum(t) && isNum(close[i]) ? [{ t, v: close[i] }] : []));
+    const recent = new Set([...new Set(bars.map(b => dayOf(b.t)))].sort((a, b) => a - b).slice(-days));
+    const kept = bars.filter(b => recent.has(dayOf(b.t)));
+    return { [symbol]: { ...raw, timestamp: kept.map(b => b.t), close: kept.map(b => b.v) } };
+}
+
 /** 1 銘柄分の spark 応答から、期間の推移と騰落・高安を出す。足が 2 本未満なら null */
 export function parseHistory(body: unknown, symbol: string, range: HistoryRange): QuoteHistory | null {
     const raw = body && typeof body === 'object' ? (body as Record<string, SparkEntry>)[symbol] : undefined;
