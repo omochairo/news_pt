@@ -127,6 +127,36 @@ describe('/api/world-markets/24h', () => {
         const body = await (await GET()).json();
         expect(body.quotes.map((q: { symbol: string }) => q.symbol).sort()).toEqual([...H24].sort());
         expect(get.mock.calls[0][0]).toContain('range=5d&interval=15m');
+        expect(get).toHaveBeenCalledTimes(1);
+    });
+
+    const FUTURES = H24.filter(s => s.endsWith('=F'));
+    /** 休場日をはさんだときの Yahoo: 先物の 5 日分だけが空 */
+    const holiday = async (url: string) => {
+        const data: Record<string, object> = sparkFor(url);
+        if (url.includes('range=5d')) for (const s of FUTURES) if (s in data) data[s] = { timestamp: [], close: [], fulldayPrice: 100, previousClose: 100 };
+        return { data };
+    };
+
+    it('休場日で先物の 5 日分が空なら、その銘柄だけ 1 か月分で取り直す', async () => {
+        get.mockImplementation(holiday);
+        const { GET } = await load<Route>('../app/api/world-markets/24h/route');
+        const body = await (await GET()).json();
+        expect(body.quotes.map((q: { symbol: string }) => q.symbol).sort()).toEqual([...H24].sort());
+        expect(get).toHaveBeenCalledTimes(2);
+        const retry = new URL(get.mock.calls[1][0]).searchParams;
+        expect(retry.get('range')).toBe('1mo');
+        expect(retry.get('symbols')!.split(',')).toEqual(FUTURES);
+    });
+
+    it('取り直しに失敗しても、取れている銘柄は返す', async () => {
+        get.mockImplementation(async (url: string) => {
+            if (url.includes('range=1mo')) throw new Error('blocked');
+            return holiday(url);
+        });
+        const { GET } = await load<Route>('../app/api/world-markets/24h/route');
+        const body = await (await GET()).json();
+        expect(body.quotes).toHaveLength(H24.length - FUTURES.length);
     });
 });
 
@@ -171,6 +201,19 @@ describe('/api/world-markets/history', () => {
         await GET(req('symbol=%5EN225&range=5d'));
         expect(get).toHaveBeenCalledTimes(2);
         expect(get.mock.calls[1][0]).toContain('range=5d&interval=30m');
+    });
+
+    it('5 日分が空なら、1 か月分から直近 5 日を切り出す', async () => {
+        const day = 86_400;
+        const timestamp = Array.from({ length: 20 }, (_, i) => 20_000 * day + i * day);
+        get.mockImplementation(async (url: string) => ({
+            data: { 'ES=F': url.includes('range=1mo') ? { timestamp, close: timestamp.map((_, i) => 100 + i) } : { timestamp: [], close: [] } },
+        }));
+        const { GET } = await load<Route>('../app/api/world-markets/history/route');
+        const res = await GET(req('symbol=ES%3DF&range=5d'));
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ range: '5d', first: 115, last: 119 });
+        expect(get.mock.calls[1][0]).toContain('range=1mo&interval=30m');
     });
 
     it('取れなければ 502、期限切れのキャッシュがあればそれを返す', async () => {

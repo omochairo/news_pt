@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { after } from 'next/server';
 import { JgbRow, MOF_ALL_CSV, MOF_CURRENT_CSV, QUOTE_HISTORY_DAYS, mergeRows, parseMofCsv, toJgbHistory, toJgbQuote } from './jgb';
 import type { HistoryRange, QuoteHistory, WorldQuote } from './world-markets';
 
@@ -29,6 +30,18 @@ function settledWithin(pending: Promise<void>, ms: number): Promise<void> {
     return Promise.race([pending, timeout]).finally(() => clearTimeout(timer));
 }
 
+/**
+ * 応答を返した後も、取得が終わるまで関数を止めさせない。
+ * Netlify は応答を返すと関数を止めるので、これが無いと待ち切れなかった取得が進まず、次の回にも間に合わない
+ */
+function finishAfterResponse(pending: Promise<void>) {
+    try {
+        after(() => pending);
+    } catch {
+        // リクエストの外（テストなど）では after を使えない。取得はそのまま続く
+    }
+}
+
 /** 期限つきキャッシュと同時要求の集約 */
 function cachedRows(url: string, ttl: number, timeout: number): RowsLoader {
     let cache: { rows: JgbRow[]; at: number } | null = null;
@@ -53,7 +66,9 @@ function cachedRows(url: string, ttl: number, timeout: number): RowsLoader {
     async function load(maxAge: number, waitMs?: number): Promise<JgbRow[]> {
         if (inflight || Date.now() >= nextFetchAt) {
             inflight ??= refresh().finally(() => { inflight = null; });
-            await (waitMs === undefined ? inflight : settledWithin(inflight, waitMs));
+            const pending = inflight;
+            await (waitMs === undefined ? pending : settledWithin(pending, waitMs));
+            if (inflight === pending) finishAfterResponse(pending);
         }
         if (cache && Date.now() - cache.at < maxAge) return cache.rows;
         throw new Error(`MOF CSV unavailable: ${url}`);
